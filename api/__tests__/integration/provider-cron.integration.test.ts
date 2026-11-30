@@ -19,6 +19,13 @@ const RUN = !!process.env.APEX_LOCAL_SUPABASE;
 
 const RUN_START_UTC = new Date(Date.now() - 7 * 3600_000).toISOString();
 const RIDE_START_UTC = new Date(Date.now() - 5 * 3600_000).toISOString();
+// Recorded beside tracker sessions: a finished lift, and a row still open.
+const TRACKED_START_MS = Date.now() - 10 * 3600_000;
+const OPEN_START_MS = Date.now() - 20 * 60_000;
+// Recorded beside a session an Apple Health import wrote: not a tracker
+// session, so COROS still imports it (checking COROS against Apple is a
+// roadmap item of its own).
+const APPLE_START_MS = Date.now() - 13 * 3600_000;
 
 const ACTIVITIES: ProviderActivity[] = [
   {
@@ -31,7 +38,23 @@ const ACTIVITIES: ProviderActivity[] = [
     startUtc: RIDE_START_UTC, durationSec: 3600, distanceMeters: 25000, avgHr: 135,
     summaryExtras: {},
   },
+  {
+    provider: 'coros', activityId: 'cron-lift-1', sport: 402,
+    startUtc: new Date(TRACKED_START_MS + 2 * 60_000).toISOString(), durationSec: 55 * 60,
+    summaryExtras: {},
+  },
+  {
+    provider: 'coros', activityId: 'cron-open-1', sport: 402,
+    startUtc: new Date(OPEN_START_MS + 5 * 60_000).toISOString(), durationSec: 10 * 60,
+    summaryExtras: {},
+  },
+  {
+    provider: 'coros', activityId: 'cron-gym-1', sport: 402,
+    startUtc: new Date(APPLE_START_MS + 60_000).toISOString(), durationSec: 40 * 60,
+    summaryExtras: {},
+  },
 ];
+const ACTIVITY_IDS = ACTIVITIES.map(a => a.activityId);
 
 vi.mock('../../_lib/providers/coros/client.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../_lib/providers/coros/client.js')>();
@@ -57,6 +80,9 @@ describe.skipIf(!RUN)('runAutoSync against the local stack', () => {
   let admin: SupabaseClient;
   let userId: string;
   const plannedEventId = 'cron-planned-run';
+  const trackedEventId = 'cron-tracked-lift';
+  const openEventId = 'cron-open-row';
+  const appleEventId = 'apple-cron-gym';
   const runLocalDate = localDateOf(RUN_START_UTC);
 
   beforeAll(async () => {
@@ -94,12 +120,46 @@ describe.skipIf(!RUN)('runAutoSync against the local stack', () => {
       exercises: [{ id: 'run-ex', name: 'Run', category: 'cardio' }],
       difficulty: 3, tags: [], equipment: [], is_recurring: false,
     });
+
+    const { error: sessionErr } = await admin.from('workout_sessions').insert([
+      {
+        user_id: userId, event_id: trackedEventId, event_date: localDateOf(new Date(TRACKED_START_MS).toISOString()),
+        started_at: new Date(TRACKED_START_MS).toISOString(), finished_at: new Date(TRACKED_START_MS + 3600_000).toISOString(),
+        total_duration_seconds: 3600,
+      },
+      {
+        user_id: userId, event_id: openEventId, event_date: localDateOf(new Date(OPEN_START_MS).toISOString()),
+        started_at: new Date(OPEN_START_MS).toISOString(), finished_at: null,
+      },
+    ]);
+    if (sessionErr) throw new Error(`session insert failed: ${sessionErr.message}`);
+
+    const appleDate = localDateOf(new Date(APPLE_START_MS).toISOString());
+    const { error: appleErr } = await admin.from('workout_sessions').insert({
+      user_id: userId, event_id: appleEventId, event_date: appleDate,
+      started_at: new Date(APPLE_START_MS).toISOString(), finished_at: new Date(APPLE_START_MS + 40 * 60_000).toISOString(),
+      total_duration_seconds: 2400,
+    });
+    if (appleErr) throw new Error(`apple session insert failed: ${appleErr.message}`);
+    const { error: streamErr } = await admin.from('activity_streams').insert({
+      user_id: userId, event_id: appleEventId, event_date: appleDate, provider: 'apple', activity_id: 'apple-gym',
+      summary: { startUtc: new Date(APPLE_START_MS).toISOString(), durationSec: 2400 }, streams: null,
+    });
+    if (streamErr) throw new Error(`apple streams insert failed: ${streamErr.message}`);
   });
 
   afterAll(async () => {
     if (!admin) return;
     const createdId = 'coros-cron-ride-1';
-    await admin.from('provider_activity_imports').delete().eq('user_id', userId).in('activity_id', ['cron-run-1', 'cron-ride-1']);
+    const gymId = 'coros-cron-gym-1';
+    await admin.from('activity_streams').delete().eq('user_id', userId).in('event_id', [appleEventId, gymId]);
+    for (const table of ['workout_cardio_logs', 'workout_sessions', 'workout_completion_log', 'workout_completions']) {
+      await admin.from(table).delete().eq('user_id', userId).in('event_id', [appleEventId, gymId]);
+    }
+    await admin.from('event_mutations_log').delete().eq('user_id', userId).eq('event_id', gymId);
+    await admin.from('workout_events').delete().eq('user_id', userId).eq('id', gymId);
+    await admin.from('provider_activity_imports').delete().eq('user_id', userId).in('activity_id', ACTIVITY_IDS);
+    await admin.from('workout_sessions').delete().eq('user_id', userId).in('event_id', [trackedEventId, openEventId]);
     await admin.from('activity_streams').delete().eq('user_id', userId).in('event_id', [plannedEventId, createdId]);
     for (const table of ['workout_cardio_logs', 'workout_sessions', 'workout_completion_log', 'workout_completions']) {
       await admin.from(table).delete().eq('user_id', userId).in('event_id', [plannedEventId, createdId]);
@@ -112,7 +172,7 @@ describe.skipIf(!RUN)('runAutoSync against the local stack', () => {
 
   it('imports the unmatched ride, counts the matched run as pending, holds the watermark', async () => {
     const outcome = await runAutoSync(admin as never, userId, 'coros', TZ);
-    expect(outcome).toEqual({ created: 1, pendingFills: 1, errors: 0 });
+    expect(outcome).toEqual({ created: 2, pendingFills: 1, errors: 0 });
 
     // The ride landed as a completed standalone event.
     const { data: ride } = await admin.from('workout_events').select('source, title').eq('user_id', userId).eq('id', 'coros-cron-ride-1').single();
@@ -121,8 +181,16 @@ describe.skipIf(!RUN)('runAutoSync against the local stack', () => {
     // The planned run is untouched: no completion, no ledger row.
     const { data: completion } = await admin.from('workout_completions').select('event_id').eq('user_id', userId).eq('event_id', plannedEventId);
     expect(completion).toEqual([]);
-    const { data: ledger } = await admin.from('provider_activity_imports').select('activity_id').eq('user_id', userId);
-    expect(ledger).toEqual([{ activity_id: 'cron-ride-1' }]);
+    // The tracked lift is ledgered as skipped, so it is not weighed again;
+    // the row beside the open session has no ledger row at all.
+    const { data: ledger } = await admin.from('provider_activity_imports').select('activity_id, mode').eq('user_id', userId).order('activity_id');
+    expect(ledger).toEqual([
+      { activity_id: 'cron-gym-1', mode: 'created' },
+      { activity_id: 'cron-lift-1', mode: 'skipped' },
+      { activity_id: 'cron-ride-1', mode: 'created' },
+    ]);
+    const { data: copies } = await admin.from('workout_events').select('id').eq('user_id', userId).in('id', ['coros-cron-lift-1', 'coros-cron-open-1']);
+    expect(copies).toEqual([]);
 
     // Pending badge set; watermark held so the match can't age out.
     const { data: conn } = await admin.from('provider_connections').select('pending_fill_count, last_synced_at').eq('user_id', userId).eq('provider', 'coros').single();
@@ -135,5 +203,17 @@ describe.skipIf(!RUN)('runAutoSync against the local stack', () => {
 
     const { data: rides } = await admin.from('workout_cardio_logs').select('event_id').eq('user_id', userId).eq('event_id', 'coros-cron-ride-1');
     expect(rides).toHaveLength(1);
+  });
+
+  it('once the open session finishes, the row recorded beside it is a duplicate too', async () => {
+    const { error } = await admin.from('workout_sessions')
+      .update({ finished_at: new Date(OPEN_START_MS + 18 * 60_000).toISOString() })
+      .eq('user_id', userId).eq('event_id', openEventId);
+    expect(error).toBeNull();
+
+    const outcome = await runAutoSync(admin as never, userId, 'coros', TZ);
+    expect(outcome).toEqual({ created: 0, pendingFills: 1, errors: 0 });
+    const { data: ledger } = await admin.from('provider_activity_imports').select('mode').eq('user_id', userId).eq('activity_id', 'cron-open-1').single();
+    expect(ledger).toEqual({ mode: 'skipped' });
   });
 });

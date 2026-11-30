@@ -22,6 +22,10 @@ const RUN = !!process.env.APEX_LOCAL_SUPABASE;
 // bike ride with nothing planned that should CREATE a standalone event.
 const RUN_START_UTC = new Date(Date.now() - 6 * 3600_000).toISOString();
 const RIDE_START_UTC = new Date(Date.now() - 4 * 3600_000).toISOString();
+// Two the athlete also tracked in Apex: a lift whose tracker session is
+// finished, and a row still being tracked. Neither may become a workout.
+const TRACKED_START_MS = Date.now() - 9 * 3600_000;
+const OPEN_START_MS = Date.now() - 20 * 60_000;
 
 const ACTIVITIES: ProviderActivity[] = [
   {
@@ -35,6 +39,16 @@ const ACTIVITIES: ProviderActivity[] = [
     provider: 'coros', activityId: 'it-449022', sport: 200,
     startUtc: RIDE_START_UTC, durationSec: 5400,
     distanceMeters: 30000, avgHr: 138,
+    summaryExtras: {},
+  },
+  {
+    provider: 'coros', activityId: 'it-449023', sport: 402,
+    startUtc: new Date(TRACKED_START_MS + 2 * 60_000).toISOString(), durationSec: 55 * 60,
+    avgHr: 118, summaryExtras: {},
+  },
+  {
+    provider: 'coros', activityId: 'it-449024', sport: 402,
+    startUtc: new Date(OPEN_START_MS + 5 * 60_000).toISOString(), durationSec: 10 * 60,
     summaryExtras: {},
   },
 ];
@@ -88,6 +102,8 @@ describe.skipIf(!RUN)('provider-sync against the local stack', () => {
   let admin: SupabaseClient;
   const runLocalDate = localDateOf(RUN_START_UTC);
   const plannedEventId = 'it-planned-run';
+  const trackedEventId = 'it-tracked-lift';
+  const openEventId = 'it-open-row';
 
   beforeAll(async () => {
     env = localSupabaseEnv();
@@ -133,13 +149,28 @@ describe.skipIf(!RUN)('provider-sync against the local stack', () => {
       exercises: [{ id: 'run-ex', name: 'Trail Run', category: 'cardio', duration: '45 min' }],
       difficulty: 3, tags: [], equipment: [], is_recurring: false,
     });
+
+    // Tracker sessions: one finished an hour after it began, one still open.
+    const { error: sessionErr } = await admin.from('workout_sessions').insert([
+      {
+        user_id: agent.userId, event_id: trackedEventId, event_date: localDateOf(new Date(TRACKED_START_MS).toISOString()),
+        started_at: new Date(TRACKED_START_MS).toISOString(), finished_at: new Date(TRACKED_START_MS + 3600_000).toISOString(),
+        total_duration_seconds: 3600,
+      },
+      {
+        user_id: agent.userId, event_id: openEventId, event_date: localDateOf(new Date(OPEN_START_MS).toISOString()),
+        started_at: new Date(OPEN_START_MS).toISOString(), finished_at: null,
+      },
+    ]);
+    if (sessionErr) throw new Error(`session insert failed: ${sessionErr.message}`);
   });
 
   afterAll(async () => {
     if (!admin || !agent) return;
     const uid = agent.userId;
     const createdId = 'coros-it-449022';
-    await admin.from('provider_activity_imports').delete().eq('user_id', uid).in('activity_id', ['it-449021', 'it-449022']);
+    await admin.from('provider_activity_imports').delete().eq('user_id', uid).in('activity_id', ['it-449021', 'it-449022', 'it-449023', 'it-449024']);
+    await admin.from('workout_sessions').delete().eq('user_id', uid).in('event_id', [trackedEventId, openEventId]);
     await admin.from('activity_streams').delete().eq('user_id', uid).in('event_id', [plannedEventId, createdId]);
     for (const table of ['workout_cardio_logs', 'workout_sessions', 'workout_completion_log', 'workout_completions']) {
       await admin.from(table).delete().eq('user_id', uid).in('event_id', [plannedEventId, createdId]);
@@ -151,7 +182,7 @@ describe.skipIf(!RUN)('provider-sync against the local stack', () => {
     expect(error).toBeNull();
   });
 
-  it('preview proposes a fill for the planned run and a create for the ride', async () => {
+  it('preview proposes a fill for the planned run and a create for the ride, and nothing the tracker has', async () => {
     const { captured, res } = makeRes();
     await providerSyncHandler(makeReq({ action: 'preview', provider: 'coros', timezone: TZ }, agent.token), res);
     expect(captured.statusCode).toBe(200);
@@ -162,6 +193,27 @@ describe.skipIf(!RUN)('provider-sync against the local stack', () => {
     expect(runProposal?.match?.eventId).toBe(plannedEventId);
     const rideProposal = proposals.find(p => p.activity.activityId === 'it-449022');
     expect(rideProposal?.match).toBeNull();
+    // The tracked lift and the open row are not proposed, and COROS's
+    // answer keeps its shape.
+    expect(Object.keys(captured.body as object)).toEqual(['proposals']);
+  });
+
+  it('apply refuses a recording of a tracked session, and one beside a session still open, without a ledger row', async () => {
+    const { captured, res } = makeRes();
+    await providerSyncHandler(makeReq({
+      action: 'apply', provider: 'coros', timezone: TZ,
+      decisions: [{ activityId: 'it-449023', action: 'create' }, { activityId: 'it-449024', action: 'create' }],
+    }, agent.token), res);
+    expect(captured.statusCode).toBe(200);
+    expect(captured.body).toEqual({
+      created: 0, filled: 0,
+      errors: [{ activityId: 'it-449023', error: 'duplicate' }, { activityId: 'it-449024', error: 'in-progress' }],
+    });
+    const uid = agent.userId;
+    const { data: ledger } = await admin.from('provider_activity_imports').select('activity_id').eq('user_id', uid);
+    expect(ledger).toEqual([]);
+    const { data: events } = await admin.from('workout_events').select('id').eq('user_id', uid).in('id', ['coros-it-449023', 'coros-it-449024']);
+    expect(events).toEqual([]);
   });
 
   it('apply fills the planned run and creates the ride, writing every table', async () => {
@@ -213,6 +265,8 @@ describe.skipIf(!RUN)('provider-sync against the local stack', () => {
     expect(conn!.last_synced_at).not.toBeNull();
   });
 
+  // The run and the ride wrote sessions of their own; an import's session is
+  // never a tracker session, so neither blocks the other or itself.
   it('a second preview proposes nothing and a repeat apply converges', async () => {
     const preview = makeRes();
     await providerSyncHandler(makeReq({ action: 'preview', provider: 'coros', timezone: TZ }, agent.token), preview.res);
