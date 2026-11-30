@@ -312,7 +312,9 @@ attach the same way, at R32's fidelity. R37's attach and delete call
 `provider_activity_imports` row. `is_primary` moves only through
 `set_physiology_primary(p_user_id, p_event_id, p_event_date, p_id)`, a SQL
 function in M10's migration (service role only, the `bump_rate_limit`
-precedent) that clears and sets in one transaction, so a failure or a
+precedent) that takes `pg_advisory_xact_lock` on the group's key, then clears
+and sets in one transaction, so concurrent calls serialize instead of
+erroring, so a failure or a
 concurrent sync (COROS cron, Apple background delivery) never leaves a group
 with zero or two primaries; the partial unique index backs it.
 
@@ -370,7 +372,7 @@ the server supersedes (Open question 6, D-008); named for Shane, not assumed.
 Each milestone is one PR. A session does not open the next milestone's PR
 until the previous one has merged. Merge order: M0 any time before M11; M1 →
 M2 → M3; M4 any time after this spec merges; M5 and M6a after M3. **M5 and
-M6b merge only after M4 is merged and privacy-v3 is in force**; R22's runtime
+M6b merge only after M4 is merged and the hub policy is in force**; R22's runtime
 gate (`recoveryHubAvailable`) is the enforcement, since M5 is not HELD and the
 babysitter would merge it green, and M1–M3 refuse hub writes until then (R6). Each iOS phase ends with a TestFlight
 build (Shane, `ios/fastlane`), named in its review line.
@@ -414,11 +416,14 @@ Delivers: R21 · Machine: Linux · HELD (`legal/`, `versions.ts`)
 - [ ] `legal/privacy-v3.md` per Open question 2; `versions.ts`; `SUPERSEDED`;
       `HUB_TABLES` and its pin; `MOCK_ACCEPTANCE`; `docs/ios/app-store.md` §1 and §3
 - [ ] Shane's `shipit`; production serves privacy-v3
+- [ ] Under Open question 2 (c): M4 writes privacy-v4 after W16's v3 has shipped, and
+      `HUB_PRIVACY_VERSION` is `privacy-v4`; under (a) or (b) it is `privacy-v3`
 
 ### M5 — Web hub and session effort
-Delivers: R16, R17 (part of R7, R8, R9, R19, R20) · Machine: Linux · not HELD
+Delivers: R16, R17 (part of R7, R8, R9, R19, R20, R22) · Machine: Linux · not HELD
 - [ ] `RecoveryView` overlay from the Analytics header; subjective log; manual
-      HRV; delete; Turn on / off; `SessionEffort` on the finished session
+      HRV; delete; Turn on / off; `SessionEffort` on the finished session; all of it hidden
+      while `recoveryHubAvailable` is false (R22)
 - [ ] Mock e2e specs and static-markup state tests (validation.md)
 - [ ] `agent:check` green; screenshots at 1280 and 375 px in the PR
 
@@ -481,7 +486,7 @@ Delivers: none (part of R30) · Machine: Linux · HELD (migration)
 - [ ] Export paging of 50 rows; measured export size in the PR; `agent:check` green
 
 ### M11 — Reconciler, FIT device detection, TRIMP
-Delivers: R31, R32, R34, R35 (part of R38) · Machine: Linux · not HELD
+Delivers: R31, R32, R35 (part of R34, R38) · Machine: Linux · not HELD
 - [ ] `reconcile.ts`, `sameRecording.ts`, `trimp.ts`; `fit.ts` widened (SDK `Encoder` tests)
 - [ ] The reconcile cases in validation.md R35, R36, R40, R32 and the permutation property
 - [ ] `agent:check` green
@@ -500,7 +505,7 @@ Delivers: R33 · Machine: Mac · HELD (Info.plist `bluetooth-central`)
 - [ ] Shane's device run: a 60-minute session with the phone locked
 
 ### M14a — Watch and Apple paths, one record
-Delivers: R36, R39, R40 · Machine: Linux · not HELD · after W16 M2i
+Delivers: R34, R36, R39, R40 · Machine: Linux · not HELD · after W16 M2i
 - [ ] COROS classify and attach (GPS row kept); `endUtc`; the cross-provider
       check on `sameRecording`, the tracker check still `sameWorkout`; every
       import writes its physiology row
@@ -513,7 +518,7 @@ Delivers: R41 · Machine: Mac · HELD (migration) · after Open question 3
       read primary rows; `agent:check` and the iOS suite green
 
 ### M15 — Web review list
-Delivers: none (part of R37, R38) · Machine: Linux · not HELD
+Delivers: none (part of R37, R38) · Machine: Linux · not HELD · after M14b
 - [ ] Needs-review list in `RecoveryView` with keep, attach, delete, effort; count on the entry
 - [ ] TRIMP and zones from the primary row in `SyncMetrics.tsx`, labelled per R38
 - [ ] Mock e2e; `agent:check` green
@@ -534,7 +539,7 @@ Delivers: R48, R49 · Machine: Linux · not HELD
 
 ### M18a — Weekly review, crons, coach share
 Delivers: R43, R47, R50 · Machine: Mac · not HELD
-- [ ] `isLoad` accepts `'srpe'`; review section label; consent and privacy-v3 gate in crons
+- [ ] `isLoad` accepts `'srpe'`; review section label; consent and hub-policy gate in crons
 - [ ] "Share trends with the coach" on web and iOS; `agent:check` and the iOS suite green
 
 ### M18b — Coach context and doctrine
@@ -559,10 +564,10 @@ Step 0, approved by Shane 2026-11-30:
 - Copy is descriptive only; the hub is opt-in and out of the logging path.
 - The hub's load and HRV replace the coach's lines; the change passes the eval gate.
 - MCP: two read tools, `log_subjective` write-scoped.
-- Legal folds into privacy-v3; Info.plist and PrivacyInfo HELD; Phase 1 reaches athletes only after privacy-v3.
+- Legal folds into privacy-v3 (Open question 2 may move it to v4); Info.plist and PrivacyInfo HELD; Phase 1 reaches athletes only after the hub policy (`HUB_PRIVACY_VERSION`).
 
 Spec writer and consolidation, 2026-11-30 (Shane may overturn any):
-- Unrated sessions are unknown, never 0; history starts at the first rated session; acute and chronic each withheld under 80% coverage of their window, the ratio also when chronic is near 0; until M18b the hub withholds the ratio, so the web never shows two.
+- Unrated sessions contribute 0 to `L_t` and are counted as unrated, never imputed; history starts at the first rated session; acute and chronic each withheld under 80% coverage of their window, the ratio also when chronic is near 0; until M18b the hub withholds the ratio, so the web never shows two.
 - EWMA_N is the mean of days 1..N, recursion after (a day-1 seed leaves ~13% start-up weight at day 28); values are AU/day, never weekly sums.
 - A session's load day is its `event_date` (quick-complete and retro-logs stamp `started_at = now`; every other surface keys on the occurrence); runaways count planned minutes.
 - Baseline states building / provisional (14) / established (28) over 60 days ending yesterday; 14 days, the ≥ 5-value CV floor and the ≥ 4-value mean floor are choices made here, stricter than Plews 2014's 3-day minimum, not literature values.
@@ -570,7 +575,7 @@ Spec writer and consolidation, 2026-11-30 (Shane may overturn any):
 - Missed and extra beats classified before the range filter (a missed beat reads ~2200 ms); gaps from the latency floor break the chain, never interpolated; `rr_packets` keep arrival times for a later algorithm.
 - Flagged above 3% corrected or on a ≥ 3 s gap; rejected under 60 pairs or out of bounds, stored with null metrics rather than lost.
 - `session_rpe` 1–10 (a logged session is never CR-10's 0), rated on the finished session with Foster's anchors, not a Finish step (Articles I, II); `session_rpe_at` and `session_rpe_source` stored.
-- `local_date` comes from a timezone sent on each write, which also stamps `profiles.timezone`.
+- `local_date` comes from a timezone sent on each local-date write; `profiles.timezone` stays D-057's.
 - `recovery_hub_enabled` and `recovery_coach_share` ride phase N; the coach grant answers App Store 5.1.2(i); hub writes refused until privacy-v3 and the hub are on.
 - `notes` never reach the coach or an MCP read; `raw_ref` is n/a for `subjective_log` (the row is the payload) and `subjective_mutations_log` is its history; no Storage bucket (a surface rls-coverage does not see).
 - Zones and TRIMP computed on read from `hr_series` (`max_hr` is editable), gaps over 3 × median Δt uncounted; TRIMP on % of max even with `threshold_hr`, only on running, biking, swimming; displayed zones keep `zoneBounds`.

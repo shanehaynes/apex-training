@@ -36,6 +36,10 @@ already made; the coach sees hub data only under a grant of its own.
 ## Requirements
 
 ### Phase 1 — schema, subjective log, manual HRV, session RPE, overlay
+The hub policy is `HUB_PRIVACY_VERSION` (`src/lib/recovery/hubTables.ts`), the
+first privacy version that describes the hub: privacy-v3 under Open question
+2 (a) or (b), privacy-v4 under (c). Every privacy gate below compares against
+it, never against a literal version.
 - **R1** Tables `hrv_readings`, `subjective_log` and `subjective_mutations_log`
   exist with the columns, types and CHECKs in `plan.md` (Data model). RLS is
   on, no policy exists, `anon` and `authenticated` hold no privilege,
@@ -64,7 +68,7 @@ already made; the coach sees hub data only under a grant of its own.
   unless `profiles.recovery_hub_enabled` is true; the DELETEs do not, so an
   athlete who turned the hub off can still delete a row. `PATCH /api/profile
   { recoveryHubEnabled:true }` returns 403 until the athlete's accepted privacy
-  version is privacy-v3 or later. (Phase 3's upload and Phase 4's
+  version is the hub policy or later. (Phase 3's upload and Phase 4's
   `log_subjective` carry the same gate: R30, R49.)
 - **R7** The athlete can delete one HRV reading and one subjective day, on the
   web and on iOS.
@@ -81,8 +85,7 @@ already made; the coach sees hub data only under a grant of its own.
 - **R10** Daily load for a date is the sum, over finished sessions whose
   `event_date` is that date (the occurrence date every Apex surface uses; no
   timezone), of `session_rpe × total_duration_seconds / 60` (AU). A finished
-  session without a rating or a duration adds nothing and counts as unrated,
-  never 0. One whose `finished_at − started_at` is under 60 s (quick-complete,
+  session without a rating or a duration counts as unrated. One whose `finished_at − started_at` is under 60 s (quick-complete,
   a retro-log) contributes when `total_duration_seconds` ≥ 60 and is marked
   estimated, else it is unrated. A runaway (`isRunaway(total_duration_seconds,
   planned minutes)`) counts its planned minutes, marked estimated. A date with
@@ -150,15 +153,15 @@ already made; the coach sees hub data only under a grant of its own.
   personal record touches no hub surface, and the tracker shows no effort row
   (Article I's test). The hub's first screen offers "Turn on"; turning it off
   hides the effort row and keeps every stored row.
-- **R21** privacy-v3 (scope per Open question 2) names every table in
+- **R21** The hub policy document (scope per Open question 2) names every table in
   `HUB_TABLES` (`src/lib/recovery/hubTables.ts`), the raw RR it stores, the
   strap as a source with nothing sent to its vendor, what reaches Anthropic
   and what MCP clients can read and write; a `documents.test.ts` pin fails
   when a `HUB_TABLES` entry is missing from it.
-- **R22** No hub surface reaches athletes before privacy-v3 is in force,
+- **R22** No hub surface reaches athletes before the hub policy is in force,
   enforced at runtime, not by merge order: `GET /api/profile` returns
   `recoveryHubAvailable: true` only when the server's `PRIVACY_VERSION` is
-  privacy-v3 or later, and while it is false neither client renders the hub
+  `HUB_PRIVACY_VERSION` or later, and while it is false neither client renders the hub
   entry, its "Turn on", or the effort row.
 
 ### Phase 2 — H10 morning reading
@@ -273,7 +276,7 @@ already made; the coach sees hub data only under a grant of its own.
 
 ### Phase 4 — coach and MCP
 - **R42** With the hub on, `profiles.recovery_coach_share` true and
-  privacy-v3 accepted, the coach's `<physiology>` block carries trend lines
+  the hub policy accepted, the coach's `<physiology>` block carries trend lines
   only: 7-day ln rMSSD against the range and baseline state, 7-day CV, morning
   resting HR against baseline, sRPE acute and chronic EWMA in AU/day with the
   ratio marked descriptive and the rated count, 7-day subjective means, and
@@ -319,7 +322,7 @@ already made; the coach sees hub data only under a grant of its own.
   (`triggered_by 'ai'`) that Profile → Coach activity lists and the
   200-per-day cap counts.
 - **R50** The reflection and weekly-review crons include hub data only for an
-  athlete who accepted privacy-v3 and has `recovery_coach_share` on.
+  athlete who accepted the hub policy and has `recovery_coach_share` on.
 
 ## Out of scope
 - 24/7 data: sleep staging, steps, all-day HR, overnight HRV.
