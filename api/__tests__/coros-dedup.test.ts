@@ -63,6 +63,12 @@ describe('classifyCoros', () => {
     expect(classifyCoros(activity(NOW - 3 * HOUR, 45), ctx({ sessions: [own] }), NOW)).toBeNull();
   });
 
+  it('a tracked session that only starts on the same second is still a duplicate', () => {
+    // Session times edited to the watch's start (07:02:00), ended elsewhere.
+    const edited = { start: NOW - 3 * HOUR, end: NOW - 3 * HOUR + 50 * MIN };
+    expect(classifyCoros(activity(NOW - 3 * HOUR, 45), ctx({ sessions: [edited] }), NOW)).toBe('duplicate');
+  });
+
   it("Apple's other rules stay Apple's: another provider's copy does not skip a COROS activity", () => {
     const appleCopy = [{ start: NOW - 3 * HOUR, durationSec: 45 * 60 }];
     expect(classifyCoros(activity(NOW - 3 * HOUR, 45), ctx({ otherProviderActivities: appleCopy }), NOW)).toBeNull();

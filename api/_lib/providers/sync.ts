@@ -222,7 +222,7 @@ async function loadDedupContext(
     // By when it ran, not by its occurrence's date: an overdue workout
     // tracked today belongs to an occurrence dated days ago.
     supabase.from('workout_sessions')
-      .select('event_id, event_date, started_at, finished_at')
+      .select('event_id, event_date, started_at, finished_at, total_duration_seconds')
       .eq('user_id', userId)
       .gte('started_at', fromInstant),
     provider === 'apple' ? streamsQuery.neq('provider', provider) : streamsQuery,
@@ -234,11 +234,17 @@ async function loadDedupContext(
     ? (sessions.data ?? [])
     : (sessions.data ?? []).filter(s => !imported.has(occurrenceKey(s.event_id, s.event_date)));
   return {
-    sessions: counted.flatMap(s => {
+    sessions: counted.flatMap((s): SyncContext['sessions'] => {
       const start = Date.parse(s.started_at as string);
       if (!Number.isFinite(start)) return [];
-      const end = s.finished_at ? Date.parse(s.finished_at as string) : null;
-      return [{ start, end: end !== null && Number.isFinite(end) ? end : null }];
+      const finished = s.finished_at ? Date.parse(s.finished_at as string) : null;
+      if (finished === null || !Number.isFinite(finished)) return [{ start, end: null }];
+      // Weighed by the time it recorded, when shorter than its span: a session
+      // left open at 07:00 and quick-completed at 21:00 is stamped with the
+      // plan's duration, and must not swallow the run at noon.
+      const recorded = s.total_duration_seconds;
+      const end = typeof recorded === 'number' && recorded > 0 ? Math.min(finished, start + recorded * 1000) : finished;
+      return [{ start, end }];
     }),
     otherProviderActivities: provider !== 'apple' ? [] : (streams.data ?? []).flatMap(r => {
       const summary = (r.summary ?? {}) as { startUtc?: unknown; durationSec?: unknown };
@@ -289,9 +295,13 @@ export type CorosSkipReason = 'already-imported' | 'duplicate' | 'in-progress';
 export function classifyCoros(activity: ProviderActivity, ctx: SyncContext, now = Date.now()): CorosSkipReason | null {
   if (ctx.ledgerActivityIds.has(activity.activityId)) return 'already-imported';
   const { start, end } = activityInterval(activity);
-  // A session starting on the activity's own instant is this import's own
-  // write, left by a crash before its ledger row: the retry converges.
-  return trackerOverlap(start, end, ctx.sessions.filter(s => s.start !== start), now);
+  // A session on exactly the activity's own instants is this import's own
+  // write (writeActivityRecords), left by a crash before its ledger row: the
+  // retry converges. A tracked session matching the watch to the second at
+  // both ends is a tap-for-tap edit, rare enough to leave.
+  const ownEnd = start + activity.durationSec * 1000;
+  const own = (s: SyncContext['sessions'][number]) => s.start === start && s.end !== null && Math.abs(s.end - ownEnd) < 1000;
+  return trackerOverlap(start, end, ctx.sessions.filter(s => !own(s)), now);
 }
 
 /** Whether [start, end] is a workout the athlete tracked in Apex as well:
