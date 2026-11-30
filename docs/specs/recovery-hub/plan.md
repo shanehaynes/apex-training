@@ -13,11 +13,12 @@ code in `src/lib/recovery/` (incl. `hubTables.ts`), `src/lib/physiology/{reconci
 `api/_lib/handlers/{subjectiveLog,hrvReadings,recoverySummary,workoutPhysiology}.ts`,
 `api/_lib/providers/ble/`, `api/_lib/mcp/tools/recovery.ts`, `src/components/recovery/`,
 `src/components/tracker/SessionEffort.tsx`, `src/styles/{recovery,session-effort}.css`,
-`evals/cases/recovery.ts`, iOS `ApexCore/{Recovery,Bluetooth}/`, `ApexKit/Sources/ApexBluetooth/`,
+`evals/cases/recovery.ts` (registered in `evals/cases/index.ts`), iOS `ApexCore/{Recovery,Bluetooth}/`, `ApexKit/Sources/ApexBluetooth/`,
 `ApexFeatures/Recovery/`; edits to `api/_lib/app.ts` (four routes),
 `api/_lib/handlers/{account,profile,workoutSessions,mutationsLog}.ts`, `api/_lib/eventCleanup.ts`,
 `api/_lib/providers/{sync.ts,coros/fit.ts,coros/client.ts}`, `api/_lib/analyticsData.ts`,
 `api/_lib/coach/{physiology,readTools}.ts`, `api/_lib/review/weekly.ts`,
+`api/_lib/reflection/inputs.ts`,
 `api/_lib/mcp/{writeTools,connectorRegistry,protocol}.ts`, `api/_lib/rateLimit.ts` (cap count),
 `src/lib/physiology/{compute,describe,types}.ts`, `src/lib/review/weekly.ts`,
 `src/components/review/WeeklyReviewSections.tsx`, `src/components/modal/SyncMetrics.tsx`,
@@ -35,13 +36,17 @@ iOS `ApexCore/API/Endpoint.swift`, `ApexCore/Cache/WriteQueue*.swift`, `ApexKit/
 this folder.
 **Gate-protected paths this spec asks for:** `ios/Fixtures/*.json` (regenerated
 by `ios-read.integration.test.ts` under `APEX_FIXTURES_WRITE=1`, M3, M8, M12);
-`api/__tests__/ios-fixture-shape.test.ts` (`session_rpe: null` in its typed
-literal, M3); `scripts/ci-guards.sh` (`CoreBluetooth` in the ApexCore ban, M9b,
+`api/__tests__/ios-fixture-shape.test.ts` (`session_rpe`, `session_rpe_at`,
+`session_rpe_source: null` in its typed `workout_sessions` literals, and
+`ios/Fixtures/bootstrap*.json` regenerated, both in M1: the new columns fail
+`tsc -b` there until they land, per that test's own comment); `scripts/ci-guards.sh` (`CoreBluetooth` in the ApexCore ban, M9b,
 HELD); `e2e/lib/intercept.mjs` (`MOCK_ACCEPTANCE.privacyVersion`, M4);
 `src/lib/legal/__tests__/documents.test.ts` (`SUPERSEDED`, hub-table pin, M4);
-the `classifyApple` cases in `api/__tests__/` that pin the 0.5-overlap and
-±120 s/±10% thresholds (M14a: a named contract change, each listed in the PR
-body); the name lists in `api/__tests__/{mcp,mcpWriteTools,readTools}.test.ts`
+the `classifyApple` cases in `api/__tests__/` that pin the cross-provider
+±120 s/±10% stream thresholds (M14a: a named contract change, each listed in
+the PR body; the 0.5-overlap tracker cases stay unchanged); new cases in
+`api/__tests__/{reflection,weekly-review-build}.test.ts` (M18a); the
+"ratio withheld" case in `RecoveryView.states.test.tsx`, inverted in M18b; the name lists in `api/__tests__/{mcp,mcpWriteTools,readTools}.test.ts`
 and `evals/__tests__/{sight,reads}.test.ts` (M17, M18b); load and HRV
 expectations in `src/lib/physiology/__tests__/`, `api/__tests__/{coach-physiology,coach-context,weekly-review-stats}.test.ts`,
 `src/components/review/__tests__/NumbersSection.test.tsx`,
@@ -56,8 +61,13 @@ gate needs a refresh (M18b, HELD); cases appended to
 already on `main`, the `activity_streams` schema, `applyEditTimes`'s contract,
 the tracker's Finish gate sequence (no new step), D-012's four tabs,
 `MARKETING_VERSION`.
+**Roadmap standing:** not in ROADMAP.md Now, Next or Later. Shane's direct
+request (2026-11-30) outranks the order (ROADMAP "Scope"); the next replan adds
+the entry. It competes with Now 1–3 for sessions, and M4 sits in front of W16
+M2i (Now 2) unless Open question 2 is answered (c).
 **Depends on:** W16's privacy bump (M4 is that bump, one document; W16 M2i
-waits on M4 only, never on M1–M3); W16 M2i for the `apple_health` arrival
+waits on M4 only, never on M1–M3; M4 keeps W16's own precondition: it merges
+after MT is adopted, W16-apple-health.md "Privacy bump"); W16 M2i for the `apple_health` arrival
 route in M14a; the #417/#419 iOS tracker parity lane (check
 `.claude/state/claims.tsv` before M6b touches Tracker files); the 1.1.0
 resubmission (`docs/ios/app-store.md` §7): M6b, M9b and M13 merge only after
@@ -163,14 +173,19 @@ measured export size for a year of readings and 300 hour-long RR workouts.
 Applied after M14a has merged, so every import since writes its own row. One
 `insert … select … from activity_streams … on conflict do nothing`:
 `ingest_source` from `provider` (`coros`→`coros_mcp`, `apple`→`apple_health`),
-`source_record_id = activity_id`, `hr_source` and `fidelity 'unknown'`,
+`source_record_id = activity_id`, `event_id` and `event_date` from the
+`activity_streams` row (the group), `session_id` null, `hr_source` and
+`fidelity 'unknown'`,
 `started_at = (summary->>'startUtc')::timestamptz`, `ended_at =
 coalesce((summary->>'endUtc')::timestamptz, started_at + make_interval(secs =>
 (summary->>'durationSec')::numeric))`, `hr_series = streams->'hr'`,
 `raw_sample_count = jsonb_array_length(streams->'hr')`, avg/max HR from the
 summary, `is_primary true`, `raw_ref {kind, activityId}`; `where streams ? 'hr'
-and summary ? 'startUtc' and (summary->>'durationSec')::numeric > 0`, so rows
-with no HR, no start or zero duration are skipped, not fatal.
+and summary ? 'startUtc' and (summary->>'durationSec')::numeric > 0` and the
+computed `ended_at > started_at` (an `endUtc` before `startUtc` would break the
+table CHECK, which `on conflict do nothing` does not catch; `sync.ts`
+`activityInterval` already guards the same data), so such rows are skipped,
+not fatal.
 
 ### API (handlers in `api/_lib/handlers/`, routed in `api/_lib/app.ts`; JWT; terms gate on)
 ```
@@ -196,6 +211,7 @@ GET    /api/recovery-summary?start&end&timezone (≤ 120 days)
            caveats:[string], algorithms:{ hrv:'hrv-v1', baseline:'baseline-v1', load:'load-v1' } }
 POST   /api/workout-sessions { action:'save', …, sessionRpe?: 1..10|null }   // finished session only
 PATCH  /api/profile { recoveryHubEnabled?, recoveryCoachShare? }
+GET    /api/profile → { …, recoveryHubEnabled, recoveryCoachShare, recoveryHubAvailable }   // R22
 POST   /api/workout-physiology { action:'upload', clientRecordingId, chunk, eventId, eventDate,
                                  startedAt, endedAt, deviceName?, packets:[{ tMs, hr, rrTicks }] }  // Phase 3
        { action:'resolve', id, resolution:'keep'|'attach'|'delete', eventId?, eventDate?, sessionRpe? }
@@ -206,8 +222,8 @@ Rules: queue-written endpoints answer 4xx through `writeFailure` /
 `sendWriteFailure` (`api/_lib/pgError.ts`), never a 500 for a bad value; a
 bad `timezone` is a 400 (R4). Hub writes are 403 with the hub off (R6);
 `sessionRpe` with the hub off is ignored, not refused, so a queued save never
-fails on it. A write's `timezone` is stamped on `profiles.timezone` when it
-differs. A queued BLE reading's `measuredAt` is data, not a write stamp:
+fails on it. DELETEs are not gated. No hub write touches `profiles.timezone`
+(D-057 owns it). `GET /api/profile` gains `recoveryHubAvailable` (R22). A queued BLE reading's `measuredAt` is data, not a write stamp:
 accepted back 30 days, never stripped. A workout upload carries ≤ 12 h of
 packets per chunk; longer recordings send ordered chunks keyed
 `(clientRecordingId, chunk)`, merged server-side; an oversize body is a 400
@@ -263,9 +279,11 @@ are 0. Planned minutes for R10's runaway rule come from the occurrence's plan.
 Input: recordings `{ ingestSource, sourceRecordId, startedAt, endedAt,
 fidelity, rawSampleCount, sport?, eventKey? }`, finished and open sessions
 with their sport, `now`. Output per recording: `{ eventKey|null, isPrimary,
-needsReview, reason }` and a `createWorkout` list. `sameRecording`
-(`src/lib/sync/sameRecording.ts`) is R34's predicate and the only overlap
-rule; `classifyApple` calls it (M14a). Sort by R35's total order (density =
+needsReview, reason }` and a `createWorkout` list. Two predicates,
+both R34: `sameRecording` (`src/lib/sync/sameRecording.ts`) between recordings,
+and today's `sameWorkout` (exported from `sync.ts`, unchanged) between a
+recording and a tracker session; the cross-provider stream check in
+`classifyApple` moves to `sameRecording` (M14a). Sort by R35's total order (density =
 raw samples ÷ group-span minutes); each recording attaches to the finished
 session with the largest overlap fraction (ties: earliest start, then id),
 or goes to review when the sports differ (R36); an unmatched one joins the
@@ -278,8 +296,8 @@ next sync retries it. The `finish` and `edit-times` handlers re-run
 order-independent by construction.
 
 ### COROS and Apple paths (M14a)
-COROS sync gains the classify step Apple has: a recording `same` as a finished
-session becomes a `workout_physiology` row attached to it plus a
+COROS sync gains the classify step Apple has: a recording that `sameWorkout`
+matches to a finished session becomes a `workout_physiology` row attached to it plus a
 `mode:'skipped'` ledger row (`event_id '-'`), which `applyEditTimes` already
 ignores, so edit-times stay unlocked; its `activity_streams` row (GPS) is
 still written onto the matched occurrence when that key is free. Every
@@ -291,7 +309,12 @@ from the full 1 Hz series before `downsample`. The FIT download is skipped when
 the group already has an `rr` primary. Apple `duplicate` and `ingest` rows
 attach the same way, at R32's fidelity. R37's attach and delete call
 `purgeTrackedEventData` on the workout R36 created; delete keeps the
-`provider_activity_imports` row.
+`provider_activity_imports` row. `is_primary` moves only through
+`set_physiology_primary(p_user_id, p_event_id, p_event_date, p_id)`, a SQL
+function in M10's migration (service role only, the `bump_rate_limit`
+precedent) that clears and sets in one transaction, so a failure or a
+concurrent sync (COROS cron, Apple background delivery) never leaves a group
+with zero or two primaries; the partial unique index backs it.
 
 ### Coach (M18b)
 `fetchPhysiologyInputs` gains a hub fetch with its own window (120 days of
@@ -339,14 +362,17 @@ integration because Apple Health loses RR (full-resolution streams); its
 adapter is `api/_lib/providers/ble/`. Integrations §3: M14a closes "COROS
 imports are not yet checked" for overlapping recordings. iOS: CoreBluetooth
 and Swift Charts, Apple frameworks, no new dependency. No `package.json`
-change; NeuroKit2 is an offline oracle only.
+change; NeuroKit2 is an offline oracle only. Principles, "Code computes":
+R24's live artifact count is a Swift port of step 5 for a display-only number
+the server supersedes (Open question 6, D-008); named for Shane, not assumed.
 
 ## Milestones
 Each milestone is one PR. A session does not open the next milestone's PR
 until the previous one has merged. Merge order: M0 any time before M11; M1 →
 M2 → M3; M4 any time after this spec merges; M5 and M6a after M3. **M5 and
-M6b merge only after M4 is merged and privacy-v3 is in force** (R22; M1–M3
-also refuse hub writes until then, R6). Each iOS phase ends with a TestFlight
+M6b merge only after M4 is merged and privacy-v3 is in force**; R22's runtime
+gate (`recoveryHubAvailable`) is the enforcement, since M5 is not HELD and the
+babysitter would merge it green, and M1–M3 refuse hub writes until then (R6). Each iOS phase ends with a TestFlight
 build (Shane, `ios/fastlane`), named in its review line.
 
 ### Phase 1 — schema, subjective log, manual HRV, session RPE, overlay
@@ -364,6 +390,7 @@ Delivers: R1, R3 · Machine: Linux · HELD (migration)
 - [ ] The SQL per Approach, stamped; `prod-schema-check.mjs` before and after
 - [ ] `database.types.ts` and `DatabaseTypes.swift` regenerated; new rows in `types.ts`
 - [ ] `USER_DATA_TABLES`, `EXPORT_ORDER`; account and rls-coverage tests pass
+- [ ] `session_rpe*` in `ios-fixture-shape.test.ts`'s literals; `bootstrap*.json` regenerated
 - [ ] `agent:check` green
 
 ### M2 — Load and baseline math
@@ -375,7 +402,8 @@ Delivers: R10, R11, R12, R13, R14 · Machine: Linux · not HELD
 ### M3 — Phase 1 API
 Delivers: R2, R4, R5, R6, R15 (part of R7, R8) · Machine: Linux · not HELD
 - [ ] `/api/subjective-log`, `/api/hrv-readings` (manual), `/api/recovery-summary`,
-      `sessionRpe` on save, profile flags, the R6 gates; router dispatch tests
+      `sessionRpe` on save, profile flags and `recoveryHubAvailable`, the R6
+      gates; router dispatch tests
 - [ ] Two-user scoping tests per endpoint; integration test on the stack
 - [ ] iOS fixtures `recovery-summary-building.json`, `recovery-summary-established.json`
       emitted; `docs/ios/backend-changes.md`
@@ -449,11 +477,11 @@ confirms the signal labels match what he saw.
 
 ### M10 — Migration `workout_physiology`
 Delivers: none (part of R30) · Machine: Linux · HELD (migration)
-- [ ] The SQL per Approach; types regenerated; account, cleanup lists
+- [ ] The SQL per Approach, with `set_physiology_primary`; types regenerated; account, cleanup lists
 - [ ] Export paging of 50 rows; measured export size in the PR; `agent:check` green
 
 ### M11 — Reconciler, FIT device detection, TRIMP
-Delivers: R31, R32, R34, R35, R38 · Machine: Linux · not HELD
+Delivers: R31, R32, R34, R35 (part of R38) · Machine: Linux · not HELD
 - [ ] `reconcile.ts`, `sameRecording.ts`, `trimp.ts`; `fit.ts` widened (SDK `Encoder` tests)
 - [ ] The reconcile cases in validation.md R35, R36, R40, R32 and the permutation property
 - [ ] `agent:check` green
@@ -473,8 +501,9 @@ Delivers: R33 · Machine: Mac · HELD (Info.plist `bluetooth-central`)
 
 ### M14a — Watch and Apple paths, one record
 Delivers: R36, R39, R40 · Machine: Linux · not HELD · after W16 M2i
-- [ ] COROS classify and attach (GPS row kept); `endUtc`; `classifyApple` on
-      `sameRecording`; every import writes its physiology row
+- [ ] COROS classify and attach (GPS row kept); `endUtc`; the cross-provider
+      check on `sameRecording`, the tracker check still `sameWorkout`; every
+      import writes its physiology row
 - [ ] `finish` and `edit-times` re-run reconcile; `agent:check` green
 
 ### M14b — One HR source
@@ -484,13 +513,14 @@ Delivers: R41 · Machine: Mac · HELD (migration) · after Open question 3
       read primary rows; `agent:check` and the iOS suite green
 
 ### M15 — Web review list
-Delivers: none (part of R37) · Machine: Linux · not HELD
+Delivers: none (part of R37, R38) · Machine: Linux · not HELD
 - [ ] Needs-review list in `RecoveryView` with keep, attach, delete, effort; count on the entry
+- [ ] TRIMP and zones from the primary row in `SyncMetrics.tsx`, labelled per R38
 - [ ] Mock e2e; `agent:check` green
 
 ### M16 — iOS review list
-Delivers: R37 · Machine: Mac · not HELD
-- [ ] The same list under Recovery & load; snapshot; the iOS suite green
+Delivers: R37, R38 · Machine: Mac · not HELD
+- [ ] The same list under Recovery & load; TRIMP in the workout's HR panel; snapshots; the iOS suite green
 
 **Phase 3 review: stop for Shane.** Two weeks of phone, watch and double
 recordings; he confirms no workout doubled and none went missing.
@@ -499,7 +529,7 @@ recordings; he confirms no workout doubled and none went missing.
 
 ### M17 — MCP tools
 Delivers: R48, R49 · Machine: Linux · not HELD
-- [ ] `tools/recovery.ts`; `log_subjective`; mutations log, activity list and cap; two-user tests
+- [ ] `tools/recovery.ts`; `log_subjective`; listed only under the R43 grant; mutations log, activity list and cap; two-user tests
 - [ ] `CONNECTORS.md`, `SERVER_INSTRUCTIONS`; `agent:check` green
 
 ### M18a — Weekly review, crons, coach share
@@ -509,7 +539,8 @@ Delivers: R43, R47, R50 · Machine: Mac · not HELD
 
 ### M18b — Coach context and doctrine
 Delivers: R42, R44, R45, R46 · Machine: Linux · HELD if `evals/baseline/` refreshes
-- [ ] Block lines, precedence, the share filter on `COACH_READ_TOOLS`; the hub's ratio unwithheld
+- [ ] Block lines, precedence, the share filter on `COACH_READ_TOOLS`; the hub's ratio
+      unwithheld, the M5 'withheld' state case inverted to 'shown'
 - [ ] `recovery.ts` doctrine; four eval cases and the harness `recovery` fixture;
       `PROMPT_VERSION`; `eval-analyst` report in the PR; `eval:gate` attestation
 - [ ] D-056 amended in `docs/ios/decisions.md` (HR-derived load now exists)
@@ -522,7 +553,7 @@ Step 0, approved by Shane 2026-11-30:
 - The strap is read by direct BLE (0x180D / 0x2A37) in the SwiftUI app; no Polar SDK; Apple Health HRV rejected.
 - The server computes every HRV number from raw RR in `src/lib/`; the phone shows live signal quality (beats, artifact count); shared JSON vectors for any Swift port.
 - The watch path is the existing COROS integration; COROS records no RR from external straps, so `h10_via_watch` is HR only; Strava ruled out; `.fit` upload skipped; Apple Health is a second arrival route.
-- Tables as in Approach; nothing derived stored; daily_metrics posture.
+- Tables as in Approach; no derived trend stored (EWMA, baseline, CV, zones, TRIMP), while a reading's own metrics are stored with its `algorithm_version`; daily_metrics posture.
 - Dedup: overlap ≥ 0.6, ±15% or ±10 min, fidelity then density, losers kept, order-independent; unmatched imports flagged for review; attaching HR runs under the sync grant.
 - HRV: 60 s discard, ≥ 120 s analysed, 300–2000 ms, Malik-style 20% (Open question 1), pair rule, > 5% rejected, first good reading per date, 7-day mean ≥ 4, baseline ≥ 14 days, ± 0.5 SD, 7-day CV; EWMA λ = 2/(N+1), rest days 0, ratio after 28 days, descriptive.
 - Copy is descriptive only; the hub is opt-in and out of the logging path.
@@ -543,12 +574,14 @@ Spec writer and consolidation, 2026-11-30 (Shane may overturn any):
 - `recovery_hub_enabled` and `recovery_coach_share` ride phase N; the coach grant answers App Store 5.1.2(i); hub writes refused until privacy-v3 and the hub are on.
 - `notes` never reach the coach or an MCP read; `raw_ref` is n/a for `subjective_log` (the row is the payload) and `subjective_mutations_log` is its history; no Storage bucket (a surface rls-coverage does not see).
 - Zones and TRIMP computed on read from `hr_series` (`max_hr` is editable), gaps over 3 × median Δt uncounted; TRIMP on % of max even with `threshold_hr`, only on running, biking, swimming; displayed zones keep `zoneBounds`.
-- One overlap predicate (`sameRecording`; `classifyApple`'s threshold tests changed by name); a match across sports goes to review; the group key is `(event_id, event_date)` so cleanup moves it; an attach writes a `skipped` ledger row (no CHECK change, edit-times unlocked); deleting a workout purges its rows.
+- Two overlap predicates (reviewer, 2026-11-30): `sameRecording` between recordings, today's `sameWorkout` (0.5) against tracker sessions, so the tighter rule never turns a lift inside a longer watch recording into a second workout; only the cross-provider ±120 s/±10% tests change by name; a match across sports goes to review; the group key is `(event_id, event_date)` so cleanup moves it; an attach writes a `skipped` ledger row (no CHECK change, edit-times unlocked); deleting a workout purges its rows.
 - `needs_review` gets a new hub list; today's confirm sheet only queues fills.
 - The phone path records any standard strap; `h10_via_phone` only when the name says H10.
 - iOS entry is a pushed screen under You (D-012); web entry the Analytics header (TopNav is full at 375 px); a `.recovery` queue lane, or W16 M2i's `.health` if it lands first.
 - NeuroKit2 is an offline oracle: its numbers and version committed in the vectors; in no manifest, no CI step.
 - Today's COROS gap (a COROS recording beside a finished tracker session becomes a second workout; `sync.ts` classifies Apple only) is a bug now: `fix/coros-tracker-overlap` (skip as duplicate, Apple parity) lands without waiting; M14a turns the skip into an attach.
+
+- Reviewer pass, 2026-11-30 (decided here; Shane may overturn): an unrated session contributes 0 to `L_t`, never imputed; the baseline family is chosen once per response as of `asOf`, ties seated > supine > standing, then `h10_ble` > `manual`; R22 is a runtime gate (`recoveryHubAvailable`), not merge discipline; hub writes leave `profiles.timezone` to D-057; DELETEs are not hub-gated; MCP hub tools sit behind `recovery_coach_share`, renamed in copy to cover connected assistants (Article VII: an existing token gains no new data category without a grant); the primary flips through one SQL function; doctrine lines 12, 20, 26, 34, 38, 60, 62–65, 72, 75, 76 are rewritten, safety lines kept.
 
 ## Session log
 - 2026-11-30 · Spec written on `feat/recovery-hub-spec` from Step 0 and six
@@ -556,6 +589,8 @@ Spec writer and consolidation, 2026-11-30 (Shane may overturn any):
   web, science). No code. Not verified: anything about Shane's FIT file (M0).
 - 2026-11-30 · Three critics (architecture, domain, head of dev) reviewed;
   findings consolidated into these documents. No code.
+- 2026-11-30 · `reviewer` agent on the diff: 10 major and 10 minor findings, all
+  applied (PR body lists each). No code.
 
 ## Learned
 
@@ -578,7 +613,10 @@ Spec writer and consolidation, 2026-11-30 (Shane may overturn any):
   pgrst`, then `node scripts/prod-schema-check.mjs --stamp` last. Claim N with
   `scripts/next-phase.sh` when opening the PR.
 - *Then:* `npm run db:reset-local && npm run db:types` (stack lock; auto mode
-  is refused the reset: ask), commit both generated files; `HrvReadingRow`,
+  is refused the reset: ask), commit both generated files; add the three
+  `session_rpe*: null` fields to the `Tables<'workout_sessions'>` literals in
+  `api/__tests__/ios-fixture-shape.test.ts` and regenerate `ios/Fixtures/bootstrap*.json`
+  (`APEX_FIXTURES_WRITE=1`), or `tsc -b` stays red; `HrvReadingRow`,
   `SubjectiveLogRow` and optional `session_rpe` in `src/lib/db/types.ts`;
   the three tables in `USER_DATA_TABLES`; `EXPORT_ORDER.subjective_log = ['date']`.
 - *Prove:* R1 and R3 rows in validation.md; `agent:check`; reviewer agent;

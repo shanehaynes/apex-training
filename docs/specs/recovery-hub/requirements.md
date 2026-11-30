@@ -49,19 +49,23 @@ already made; the coach sees hub data only under a grant of its own.
   `sleepHours` 0–24 in steps of 0.25, `sleepQuality`, `soreness`, `readiness`
   integers 1–5, `notes` ≤ 500 characters. An absent field is untouched; `null`
   clears it; an out-of-range or unknown field is a 400 naming it; a date
-  outside today−90 to today+1 in the request's timezone is a 400. Every hub
-  write carries `timezone`: one `Intl.DateTimeFormat` rejects, or over 64
-  characters, is a 400 naming it; one that differs from `profiles.timezone`
-  is stamped there (the web's rule), so an iOS-only athlete has a zone.
+  outside today−90 to today+1 in the request's timezone is a 400. The two
+  writes that derive a local date, `POST /api/subjective-log` and `POST
+  /api/hrv-readings`, require `timezone`: one `Intl.DateTimeFormat` rejects, or
+  over 64 characters, is a 400 naming it. No hub write touches
+  `profiles.timezone`; D-057 keeps owning it (an alias spelling must not
+  restamp the profile).
 - **R5** `POST /api/hrv-readings` with `source:'manual'` stores `rmssdMs`
   (5–250, labelled "rMSSD in milliseconds, not an app's HRV score"), optional
   `restingHr` (25–120) and `sdnnMs` (5–300), `posture`, and `measuredAt` under
   R4's timezone rule. The server computes `ln_rmssd` and `local_date`. A
   replay with the same `clientReadingId` returns the stored row, writes nothing.
-- **R6** Hub writes (subjective log, HRV readings, workout physiology,
-  `log_subjective`) return 403 unless `profiles.recovery_hub_enabled` is true.
-  `PATCH /api/profile { recoveryHubEnabled:true }` returns 403 until the
-  athlete's accepted privacy version is privacy-v3 or later.
+- **R6** `POST /api/subjective-log` and `POST /api/hrv-readings` return 403
+  unless `profiles.recovery_hub_enabled` is true; the DELETEs do not, so an
+  athlete who turned the hub off can still delete a row. `PATCH /api/profile
+  { recoveryHubEnabled:true }` returns 403 until the athlete's accepted privacy
+  version is privacy-v3 or later. (Phase 3's upload and Phase 4's
+  `log_subjective` carry the same gate: R30, R49.)
 - **R7** The athlete can delete one HRV reading and one subjective day, on the
   web and on iOS.
 - **R8** `workout_sessions.session_rpe` is an integer 1–10 or null; the server
@@ -82,7 +86,9 @@ already made; the coach sees hub data only under a grant of its own.
   a retro-log) contributes when `total_duration_seconds` ≥ 60 and is marked
   estimated, else it is unrated. A runaway (`isRunaway(total_duration_seconds,
   planned minutes)`) counts its planned minutes, marked estimated. A date with
-  no finished session has load 0.
+  no finished session has load 0. An unrated session contributes 0 to its
+  date's `L_t` and is never imputed (Article VI); R11's coverage rule decides
+  whether the averages it lowers are shown at all.
 - **R11** History starts at the first rated session, at most 120 days back.
   For N = 7 (acute) and 28 (chronic), λ = 2/(N+1): EWMA_N = mean(L_1..L_N);
   for t > N, EWMA_t = λ·L_t + (1−λ)·EWMA_{t−1}; no value before day N. Both are
@@ -109,9 +115,11 @@ already made; the coach sees hub data only under a grant of its own.
   SD. Resting HR uses the same day values, 7-day window (≥ 4) and baseline
   (≥ 14), mean only, no band.
 - **R14** The baseline family is (posture, method), method `h10_ble` or
-  `manual`: the family with the most good readings in that 60-day window
-  (tie: seated, then `h10_ble`). Readings outside it are listed and plotted as
-  such and enter no mean, CV or baseline.
+  `manual`: the family with the most good readings in the 60 days ending the
+  day before the response's `asOf`, chosen once per response and applied to
+  every plotted day in it. Ties break by posture seated, supine, standing,
+  then method `h10_ble`, `manual`. Readings outside it are listed and plotted
+  as such and enter no mean, CV or baseline.
 - **R15** `GET /api/recovery-summary` returns, per day in the range, load,
   rated and unrated counts, the HRV day value, the 7-day mean and band, and
   the subjective entry, plus the current HRV, load (AU/day) and data-quality
@@ -147,8 +155,11 @@ already made; the coach sees hub data only under a grant of its own.
   strap as a source with nothing sent to its vendor, what reaches Anthropic
   and what MCP clients can read and write; a `documents.test.ts` pin fails
   when a `HUB_TABLES` entry is missing from it.
-- **R22** No hub surface reaches athletes before privacy-v3 is in force: M5
-  and M6b merge after M4 and after production serves privacy-v3.
+- **R22** No hub surface reaches athletes before privacy-v3 is in force,
+  enforced at runtime, not by merge order: `GET /api/profile` returns
+  `recoveryHubAvailable: true` only when the server's `PRIVACY_VERSION` is
+  privacy-v3 or later, and while it is false neither client renders the hub
+  entry, its "Turn on", or the effort row.
 
 ### Phase 2 — H10 morning reading
 - **R23** iOS reads any strap advertising Heart Rate Service 0x180D through
@@ -157,7 +168,8 @@ already made; the coach sees hub data only under a grant of its own.
   `ms = round(raw × 1000 / 1024)`. The Bluetooth manager is created on the
   first Connect tap, never at launch.
 - **R24** The upload carries every beat from connection. The countdown starts
-  once contact reads supported-and-detected and 10 RR values have arrived,
+  once 10 RR values have arrived and contact reads detected, or the strap's
+  flags say contact sensing is unsupported (then 10 RR values suffice),
   runs on summed RR, and ends when summed RR after the first 60 s reaches
   120 s plus every detected gap (about 3 minutes; cap 240 s). It shows beats
   received, contact, gaps and a live artifact count (Open question 6), never
@@ -196,7 +208,9 @@ already made; the coach sees hub data only under a grant of its own.
   R2 scoping (no caller can upload to, resolve or attach into another user's
   event) and R3 export and delete. A group is `(event_id, event_date)`, so
   deleting, relabelling or re-dating a workout purges or moves its rows and
-  its primary with it.
+  its primary with it. `upload` and `resolve` carry R6's gate (403 with the
+  hub off); the primary moves only through one database function, so a
+  failure never leaves a group with zero or two primaries.
 - **R31** A COROS FIT file's device records set `hr_source` and `fidelity`:
   Polar with the H10 product (id or name, per M0) → `h10_via_watch`, chest;
   Polar H7/H9 → `unknown`, chest; Polar Verity Sense/OH1 → `unknown`, optical;
@@ -211,17 +225,22 @@ already made; the coach sees hub data only under a grant of its own.
   `unknown`; fidelity `rr` when it holds RR values, else `chest`. Cancel
   discards it; quick-complete records nothing; the buffer survives the app
   being killed; recording continues with the phone locked.
-- **R34** Two recordings are the same workout when overlap / shorter span ≥
-  0.6 and their spans differ by ≤ max(15% of the longer, 10 min), spans taken
-  start to end, never moving time. COROS spans use the activity's end time.
+- **R34** Two provider or phone recordings are the same recording when
+  overlap / shorter span ≥ 0.6 and their spans differ by ≤ max(15% of the
+  longer, 10 min), spans taken start to end, never moving time. COROS spans
+  use the activity's end time. A recording against a tracker session keeps
+  today's rule unchanged (`sameWorkout` in `sync.ts`: overlap ≥ 0.5 of the
+  shorter), so a 45-minute lift inside a 60-minute watch recording still
+  matches, hub on or off.
 - **R35** Within a group the primary is the highest of: has RR, chest strap,
   wrist optical, unknown; then raw samples per minute of the group span; then
   `apex_ios_ble`, `coros_mcp`, `apple_health`; then `source_record_id`.
   Exactly one row per group is primary; reconciliation deletes no row (only
-  an athlete's R37 delete does); the result is the same for any arrival order;
+  the athlete does: R37's delete, or deleting the workout, R30); the result is
+  the same for any arrival order;
   a better recording landing later moves only `is_primary`.
-- **R36** A watch or Apple recording that is the same workout as a finished
-  tracker session attaches to it and creates no second workout, unless its
+- **R36** A watch or Apple recording that matches a finished tracker session
+  under R34's tracker rule attaches to it and creates no second workout, unless its
   sport (COROS mode, Apple activity type) differs from the session's, which
   sends it to `needs_review`. One overlapping an open session is stored
   unattached and re-evaluated when that session finishes; `finish` and
@@ -234,12 +253,13 @@ already made; the coach sees hub data only under a grant of its own.
   the recording go, the import ledger row stays so sync never re-creates it).
   The hub entry shows the count; nothing else does.
 - **R38** Time in zone and Edwards TRIMP are computed on read from the primary
-  recording. Each sample counts min(Δt to the next, 3 × the median Δt)
-  seconds. TRIMP = Σ minutes × weight over [50,60), [60,70), [70,80), [80,90),
+  recording. Each sample counts Δt to the next sample when Δt ≤ 3 × the
+  median Δt, else 0 (a dropout adds no zone time). TRIMP = Σ minutes × weight over [50,60), [60,70), [70,80), [80,90),
   [90,∞) % of `profiles.max_hr`, weights 1–5, 0 below 50%; no `max_hr`, no
   TRIMP. TRIMP shows only on a running, biking or swimming workout
-  (`workout_events.sport`), labelled "TRIMP (Edwards, % of max HR)", and is
-  never added to or averaged with sRPE.
+  (`workout_events.sport`), labelled "TRIMP (Edwards, % of max HR)", in the
+  workout's HR panel on web (`SyncMetrics.tsx`) and iOS, and is never added to
+  or averaged with sRPE.
 - **R39** Attaching imported HR runs under the COROS or Apple sync grant and
   never changes an athlete-entered `workout_cardio_logs` value.
 - **R40** The double recording (phone and COROS on one 60-minute session), in
@@ -260,31 +280,41 @@ already made; the coach sees hub data only under a grant of its own.
   data-quality caveats. No RR, no single reading as a signal, no notes. With
   share off, `COACH_READ_TOOLS` omits both recovery tools and the block keeps
   today's load and SDNN lines.
-- **R43** The hub on web and iOS carries "Share trends with the coach"
-  (default off), naming what is sent: trend lines, no raw beats, no notes.
-  Turning it off removes hub lines from the next coach turn.
+- **R43** The hub on web and iOS carries "Share trends with the coach and
+  connected assistants" (default off), naming what is sent and to whom: trend
+  lines to the coach (Anthropic) and to MCP clients the athlete connected, no
+  raw beats, no notes. Turning it off removes hub lines from the next coach
+  turn and the hub tools from the next MCP `tools/list` (Article VII: no
+  token minted before this feature gains hub data without this grant).
 - **R44** Under R42's conditions, hub HRV lines replace the Apple Health SDNN
-  line only when a hub day value exists in the last 7 days; sRPE load
+  line only when R12 gives a hub 7-day mean for today; sRPE load
   replaces the existing load line only when R11 shows both acute and chronic,
   else the existing line stays beside "Session effort: n of m sessions
   rated". Each line names its source; no block carries two ratios.
 - **R45** `src/lib/coach/doctrine/recovery.ts` states no ratio threshold
   ("one and a half", "warning line", a number beside the ratio), no ratio
   paired with injury, nothing "regardless of how … feels", and no rule that
-  the coach changes load on its own; today's lines 12, 26, 60, 63 and 75 are
+  the coach or the plan changes load on its own. On `main` at b94cf78f that
+  is lines 12, 20, 26, 34, 38, 60, 62, 63, 64, 65, 72, 75 and 76; each is
   rewritten as what the coach notices and proposes, leaving the call to the
-  athlete (Articles V, VII).
+  athlete (Articles V, VII). Left as they are: line 73 (it describes a
+  signal and decides nothing) and the pain, injury and illness lines 46, 66,
+  77, 78, which are the safety rules.
 - **R46** Eval cases `recovery-single-low-reading`,
   `recovery-baseline-building`, `recovery-trend-with-subjective` and
   `recovery-no-invented-score` pass on the majority of their looks;
   `PROMPT_VERSION` is bumped; `eval:gate` passes.
 - **R47** The weekly review's stats, validator and web section accept the
-  sRPE load source and label the ratio as R11 does.
+  sRPE load source and label the ratio as R11 does. With the hub on, the
+  review's computed numbers section shows sRPE load whether or not share is
+  on (it is the athlete's own view); only the model-written parts follow R50.
 - **R48** MCP read tools `get_recovery_summary` (`as_of?`) and
   `get_hrv_readings` (≤ 90 days) return computed, trend-level values and never
-  `rr_ms`, scoped by the token's user.
+  `rr_ms`, scoped by the token's user, and are listed and callable only while
+  the hub and `recovery_coach_share` are on (R43).
 - **R49** MCP write tool `log_subjective` is listed and callable only with
-  `mcp:write`, requires `date` (the `today` convention), merges without
+  `mcp:write` and R48's grant, returns 403 with the hub off (R6), requires
+  `date` (the `today` convention), merges without
   clearing unsent fields, and writes a `subjective_mutations_log` row
   (`triggered_by 'ai'`) that Profile → Coach activity lists and the
   200-per-day cap counts.
@@ -312,7 +342,10 @@ already made; the coach sees hub data only under a grant of its own.
 2. **privacy-v3 scope (blocks M4).** Approved: one re-acceptance; privacy-v2
    claims it is checkable against shipped code. (a) v3 describes W16 and all
    four phases, each "if you use…", the checkable claim qualified; or (b) v3
-   covers W16 and Phase 1, and Phases 2–4 take a v4 (a second prompt).
+   covers W16 and Phase 1, and Phases 2–4 take a v4 (a second prompt); or
+   (c) v3 stays W16's alone and ships on W16's own schedule, and the hub takes
+   v4. M4 taking over W16's bump puts this question and the hub's legal text
+   in front of W16 M2i (ROADMAP Now 2); (c) is the only answer that does not.
 3. **One HR source (blocks M14b).** Confirm `workout_physiology` as every HR
    reader's source (R41), backfilled once, `activity_streams` kept for GPS and
    display scalars. Should sync then stop writing `hr` into `activity_streams`?
