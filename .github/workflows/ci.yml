@@ -136,11 +136,12 @@ jobs:
   # import grep in ci:guards catches the common case, but only a real Linux build
   # proves it. Fast: no dependencies to resolve, no SDK.
   #
-  # Pinned to ubuntu-24.04: since ubuntu-latest became 26.04 (2026-11-29),
-  # setup-swift v2.4.0 refuses it ("Version 26.04 of Ubuntu is not supported"),
-  # and Swift 6.1 has no 26.04 toolchain anyway. Unpin when setup-swift
-  # releases 26.04 support (swift-actions/setup-swift#805) and swift-version
-  # here moves to a toolchain built for 26.04.
+  # Pinned to ubuntu-24.04: since ubuntu-latest became 26.04 (first red nightly
+  # 2026-11-18), setup-swift v2.4.0 refuses it ("Version 26.04 of Ubuntu is not
+  # supported"), and no Swift before 6.4 ships a 26.04 toolchain. Unpin only
+  # when all three hold: a setup-swift release that supports 26.04 (likely v3,
+  # not @v2; swift-actions/setup-swift#805), swift-version >= 6.4 here, and
+  # ApexCore green on 6.4.
   apexcore-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
