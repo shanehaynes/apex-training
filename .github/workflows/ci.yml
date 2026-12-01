@@ -135,8 +135,14 @@ jobs:
   # Apple-only imports and dependencies (docs/ios/architecture.md rule 2) — the
   # import grep in ci:guards catches the common case, but only a real Linux build
   # proves it. Fast: no dependencies to resolve, no SDK.
+  #
+  # Pinned to ubuntu-24.04: since ubuntu-latest became 26.04 (2026-11-29),
+  # setup-swift v2.4.0 refuses it ("Version 26.04 of Ubuntu is not supported"),
+  # and Swift 6.1 has no 26.04 toolchain anyway. Unpin when setup-swift
+  # releases 26.04 support (swift-actions/setup-swift#805) and swift-version
+  # here moves to a toolchain built for 26.04.
   apexcore-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
