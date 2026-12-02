@@ -19,10 +19,11 @@ function jq(filter, data) {
   const { join } = require('node:path');
   const dir = mkdtempSync(join(tmpdir(), 'gh-stub-jq-'));
   try {
-    const file = join(dir, 'data.json');
     // JSON.stringify(undefined) is no JSON at all: jq reads an empty input and prints nothing.
-    writeFileSync(file, JSON.stringify(data) ?? '');
-    const out = spawnSync('jq', ['-r', filter, file], {
+    writeFileSync(join(dir, 'data.json'), JSON.stringify(data) ?? '');
+    // A relative name, so jq's error text names data.json, not a random directory.
+    const out = spawnSync('jq', ['-r', filter, 'data.json'], {
+      cwd: dir,
       stdio: ['ignore', 'pipe', 'pipe'],
       encoding: 'utf8',
       timeout: Number(process.env.GH_STUB_JQ_TIMEOUT_MS ?? ${JQ_TIMEOUT_MS}),

@@ -38,9 +38,10 @@ function shim(name: string, body: string): string {
   return dir;
 }
 
-function run(args: string[], env: NodeJS.ProcessEnv = {}) {
+/** Runs the stub; `input` arrives on a pipe, which spawnSync otherwise closes at once. */
+function run(args: string[], env: NodeJS.ProcessEnv = {}, input?: string) {
   const started = Date.now();
-  const r = spawnSync(stub, args, { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 20_000, killSignal: 'SIGKILL' });
+  const r = spawnSync(stub, args, { encoding: 'utf8', env: { ...process.env, ...env }, input, timeout: 20_000, killSignal: 'SIGKILL' });
   if (r.error) throw r.error;
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, ms: Date.now() - started };
 }
@@ -64,13 +65,19 @@ describe('the gh stubs’ jq call', () => {
     expect(r.stderr).toMatch(/jq: error/);
   });
 
-  it('gives jq no stdin to wait on: a jq that reads stdin to EOF first still answers at once', () => {
-    // The 2026-12-01 hang: jq's stdin stayed open, so a read to EOF never returned.
-    const path = shim('reads-stdin', `cat >/dev/null\nexec ${JSON.stringify(realJq())} "$@"`);
-    const r = run(['.n', '{"n":7}'], { PATH: `${path}:${process.env.PATH}` });
+  it('gives jq no stdin to wait on: its stdin is /dev/null, and its data a file', () => {
+    // The 2026-12-01 hang: jq's stdin was a socket that never reached EOF.
+    // The stub itself gets a live pipe, so inheriting it would fail here too.
+    const path = shim('checks-stdin', `[ /dev/stdin -ef /dev/null ] || { echo "stdin is not /dev/null" >&2; exit 3; }\nexec ${JSON.stringify(realJq())} "$@"`);
+    const r = run(['.n', '{"n":7}'], { PATH: `${path}:${process.env.PATH}` }, 'live stdin');
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toBe('7\n');
-    expect(r.ms).toBeLessThan(5_000);
+  });
+
+  it("jq's error text names data.json, not the call's random directory", () => {
+    const r = run(['error("boom")', '{}']);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toMatch(/^jq: error \(at data\.json:\d+\): boom$/m);
   });
 
   it('a jq that hangs anyway is killed on the timeout and answers 124', () => {

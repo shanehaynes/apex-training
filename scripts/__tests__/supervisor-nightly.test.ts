@@ -120,8 +120,9 @@ const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString()
 const ciRun = (hours: number, event = 'schedule'): Run => ({ createdAt: ago(hours), event, headBranch: 'main' });
 
 // A synchronous child blocks the worker, so vitest's own timeout cannot stop
-// it: every spawn here carries its own. A script makes a few gh calls, each
-// bounded by the stub's jq timeout, so twice that and some is a hang.
+// it: every spawn here carries its own. A script makes at most one gh call,
+// bounded by the stub's jq timeout, so three times that is a hang. The kill
+// reaches bash only; a stub it started ends on its own jq timeout.
 const SPAWN = { encoding: 'utf8', timeout: 3 * JQ_TIMEOUT_MS, killSignal: 'SIGKILL' } as const;
 
 /** spawnSync that throws when the child timed out or could not start, instead of returning a null status. */
