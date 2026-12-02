@@ -40,7 +40,9 @@ import { isValidTimezone } from '../userTimezone.js';
 // provider: the activities arrive in the body (no token, no fetch, no detail
 // call), the match window comes from the batch rather than the watermark, and
 // three rules COROS never needed keep a Health workout from becoming a second
-// copy of one Apex already has — see classifyApple below.
+// copy of one Apex already has — see classifyApple below. The fourth, a
+// workout the athlete tracked in Apex as well, holds for both providers —
+// see trackerOverlap.
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
 
@@ -122,8 +124,9 @@ interface SyncContext {
   ledgerActivityIds: Set<string>;
   ledgerFilledKeys: Set<string>;
   windowStartIso: string;
-  /** Apple only: tracker sessions in the window, [start, end] in ms; end is
-   *  null for a session still open. Grows as this request writes sessions. */
+  /** Sessions in the window, [start, end] in ms; end is null for a session
+   *  still open. Apple: every session, and it grows as this request writes
+   *  sessions. COROS: only those the tracker wrote (see loadDedupContext). */
   sessions: { start: number; end: number | null }[];
   /** Apple only: other providers' imported activities in the window. */
   otherProviderActivities: { start: number; durationSec: number }[];
@@ -180,9 +183,7 @@ async function loadSyncContext(
         .eq('user_id', userId).eq('provider', provider)),
     fetchExpandedSchedule(supabase, userId, windowStartIso.slice(0, 10)),
     fetchCompletionsInRange(supabase, userId, windowStartIso.slice(0, 10), windowEndIso.slice(0, 10)),
-    provider === 'apple'
-      ? loadDedupContext(supabase, userId, provider, dayBefore(windowStartIso), new Date(windowStart.getTime() - OPEN_SESSION_MS).toISOString())
-      : Promise.resolve({ sessions: [], otherProviderActivities: [] }),
+    loadDedupContext(supabase, userId, provider, dayBefore(windowStartIso), new Date(windowStart.getTime() - OPEN_SESSION_MS).toISOString()),
   ]);
   if (ledger.error) throw new Error(`ledger read failed: ${ledger.error.message}`);
 
@@ -202,34 +203,50 @@ async function loadSyncContext(
   };
 }
 
-/** What a Health workout could be a second copy of: Apex's own tracker
- *  sessions (any provider, or none) and other providers' imports. */
+/** What an activity could be a second copy of. A Health workout: Apex's
+ *  sessions (tracked, or any provider's import) and other providers'
+ *  imports. A COROS activity: only the sessions the tracker wrote — a
+ *  session an import wrote has an activity_streams row on its occurrence,
+ *  and whether COROS defers to another provider's copy is the roadmap's
+ *  "COROS imports checked against Apple Health", not this rule. */
 async function loadDedupContext(
   supabase: Admin, userId: string, provider: SyncProvider, fromDate: string, fromInstant: string,
 ): Promise<Pick<SyncContext, 'sessions' | 'otherProviderActivities'>> {
+  // An import's session lands on the activity's local date, never before
+  // fromDate (a day before the window, which covers every UTC offset).
+  const streamsQuery = supabase.from('activity_streams')
+    .select('event_id, event_date, summary')
+    .eq('user_id', userId)
+    .gte('event_date', fromDate);
   const [sessions, streams] = await Promise.all([
     // By when it ran, not by its occurrence's date: an overdue workout
     // tracked today belongs to an occurrence dated days ago.
     supabase.from('workout_sessions')
-      .select('started_at, finished_at')
+      .select('event_id, event_date, started_at, finished_at, total_duration_seconds')
       .eq('user_id', userId)
       .gte('started_at', fromInstant),
-    supabase.from('activity_streams')
-      .select('provider, summary')
-      .eq('user_id', userId)
-      .gte('event_date', fromDate)
-      .neq('provider', provider),
+    provider === 'apple' ? streamsQuery.neq('provider', provider) : streamsQuery,
   ]);
   if (sessions.error) throw new Error(`session read failed: ${sessions.error.message}`);
   if (streams.error) throw new Error(`streams read failed: ${streams.error.message}`);
+  const imported = new Set((streams.data ?? []).map(r => occurrenceKey(r.event_id, r.event_date)));
+  const counted = provider === 'apple'
+    ? (sessions.data ?? [])
+    : (sessions.data ?? []).filter(s => !imported.has(occurrenceKey(s.event_id, s.event_date)));
   return {
-    sessions: (sessions.data ?? []).flatMap(s => {
+    sessions: counted.flatMap((s): SyncContext['sessions'] => {
       const start = Date.parse(s.started_at as string);
       if (!Number.isFinite(start)) return [];
-      const end = s.finished_at ? Date.parse(s.finished_at as string) : null;
-      return [{ start, end: end !== null && Number.isFinite(end) ? end : null }];
+      const finished = s.finished_at ? Date.parse(s.finished_at as string) : null;
+      if (finished === null || !Number.isFinite(finished)) return [{ start, end: null }];
+      // Weighed by the time it recorded, when shorter than its span: a session
+      // left open at 07:00 and quick-completed at 21:00 is stamped with the
+      // plan's duration, and must not swallow the run at noon.
+      const recorded = s.total_duration_seconds;
+      const end = typeof recorded === 'number' && recorded > 0 ? Math.min(finished, start + recorded * 1000) : finished;
+      return [{ start, end }];
     }),
-    otherProviderActivities: (streams.data ?? []).flatMap(r => {
+    otherProviderActivities: provider !== 'apple' ? [] : (streams.data ?? []).flatMap(r => {
       const summary = (r.summary ?? {}) as { startUtc?: unknown; durationSec?: unknown };
       const start = typeof summary.startUtc === 'string' ? Date.parse(summary.startUtc) : NaN;
       const durationSec = typeof summary.durationSec === 'number' ? summary.durationSec : NaN;
@@ -256,16 +273,8 @@ export function classifyApple(activity: ProviderActivity, ctx: SyncContext, now 
   if (isOwnAppActivity(activity)) return 'own-app';
   const { start, end } = activityInterval(activity);
   if (start < now - FIRST_SYNC_DAYS * 86_400_000 || start > now + FUTURE_SKEW_MS) return 'out-of-window';
-  const overlaps = (s: number, e: number) => start < e && s < end;
-  // An open session counts while it is plausibly running; one opened and
-  // abandoned more than OPEN_SESSION_MS ago blocks nothing.
-  if (ctx.sessions.some(s => s.end === null && now - s.start <= OPEN_SESSION_MS && overlaps(s.start, Math.max(now, s.start + 1)))) {
-    return 'in-progress';
-  }
-  // A finished session is the same workout only when the two share most of
-  // the shorter one. Zero-length sessions — a quick-complete, a workout the
-  // coach logged — are a tap, not a workout, and never match.
-  if (ctx.sessions.some(s => s.end !== null && s.end > s.start && sameWorkout(start, end, s.start, s.end))) return 'duplicate';
+  const overlap = trackerOverlap(start, end, ctx.sessions, now);
+  if (overlap) return overlap;
   if (ctx.otherProviderActivities.some(o =>
     Math.abs(o.start - start) <= CROSS_PROVIDER_START_MS
     && Math.abs(o.durationSec - activity.durationSec) <= CROSS_PROVIDER_DURATION_RATIO * Math.max(o.durationSec, activity.durationSec),
@@ -273,7 +282,47 @@ export function classifyApple(activity: ProviderActivity, ctx: SyncContext, now 
   return null;
 }
 
-/** A Health workout's wall-clock interval: start to the end Health
+export type CorosSkipReason = 'already-imported' | 'duplicate' | 'in-progress';
+
+/**
+ * Why a COROS activity must not be imported, or null when it may be: the
+ * ledger has decided it, or the athlete tracked the same workout in Apex
+ * (trackerOverlap, with Apple's meanings). Health's other rules stay
+ * Apple's: Apex writes nothing to COROS (own-app), the fetch window bounds
+ * what COROS returns (out-of-window), and checking COROS against another
+ * provider's copy is a roadmap item of its own.
+ */
+export function classifyCoros(activity: ProviderActivity, ctx: SyncContext, now = Date.now()): CorosSkipReason | null {
+  if (ctx.ledgerActivityIds.has(activity.activityId)) return 'already-imported';
+  const { start, end } = activityInterval(activity);
+  // A session on exactly the activity's own instants is this import's own
+  // write (writeActivityRecords), left by a crash before its ledger row: the
+  // retry converges. A tracked session matching the watch to the second at
+  // both ends is a tap-for-tap edit, rare enough to leave.
+  const ownEnd = start + activity.durationSec * 1000;
+  const own = (s: SyncContext['sessions'][number]) => s.start === start && s.end !== null && Math.abs(s.end - ownEnd) < 1000;
+  return trackerOverlap(start, end, ctx.sessions.filter(s => !own(s)), now);
+}
+
+/** Whether [start, end] is a workout the athlete tracked in Apex as well:
+ *  in-progress beside a session still open, duplicate beside a finished one. */
+function trackerOverlap(
+  start: number, end: number, sessions: SyncContext['sessions'], now: number,
+): 'duplicate' | 'in-progress' | null {
+  const overlaps = (s: number, e: number) => start < e && s < end;
+  // An open session counts while it is plausibly running; one opened and
+  // abandoned more than OPEN_SESSION_MS ago blocks nothing.
+  if (sessions.some(s => s.end === null && now - s.start <= OPEN_SESSION_MS && overlaps(s.start, Math.max(now, s.start + 1)))) {
+    return 'in-progress';
+  }
+  // A finished session is the same workout only when the two share most of
+  // the shorter one. Zero-length sessions — a quick-complete, a workout the
+  // coach logged — are a tap, not a workout, and never match.
+  if (sessions.some(s => s.end !== null && s.end > s.start && sameWorkout(start, end, s.start, s.end))) return 'duplicate';
+  return null;
+}
+
+/** An activity's wall-clock interval: start to the end Health
  *  recorded (a paused workout's duration is shorter than its span), else
  *  start + duration. */
 function activityInterval(activity: ProviderActivity): { start: number; end: number } {
@@ -291,8 +340,9 @@ function sameWorkout(aStart: number, aEnd: number, bStart: number, bEnd: number)
 
 /** Remember an imported (or proposed) workout's interval, so a second copy
  *  in the same batch (Watch and a phone app both writing to Health) is a
- *  duplicate. */
+ *  duplicate. Apple's only: COROS weighs tracker sessions alone. */
 function rememberSession(ctx: SyncContext, activity: ProviderActivity): void {
+  if (ctx.provider !== 'apple') return;
   const { start, end } = activityInterval(activity);
   ctx.sessions.push({ start, end });
 }
@@ -472,34 +522,11 @@ function buildProposals(ctx: SyncContext, timezone: string): { proposals: Propos
       rememberSession(ctx, activity);
       continue;
     }
-    if (ctx.ledgerActivityIds.has(activity.activityId)) continue;
-    const sport = mapSport(activity.sport);
-    const local = utcToLocal(activity.startUtc, timezone);
-    const durationMin = Math.max(1, Math.round(activity.durationSec / 60));
-
-    const match = matchActivity(
-      { localDate: local.date, startMinutes: local.minutes, durationMin, apexType: sport.type },
-      ctx.occurrences,
-      ctx.completedKeys,
-      filled,
-    );
-    if (match) filled.add(occurrenceKey(match.id, match.date));
-
-    proposals.push({
-      activity: {
-        activityId: activity.activityId,
-        sportLabel: sport.label,
-        apexType: sport.type,
-        localDate: local.date,
-        displayTime: local.display,
-        durationMin,
-        distance: distanceLabel(activity.distanceMeters),
-        avgHr: activity.avgHr ?? null,
-      },
-      match: match
-        ? { eventId: match.id, eventDate: match.date, title: match.title, startTime: match.startTime ?? null, type: match.type }
-        : null,
-    });
+    // COROS's answer has no skipped list: a workout the tracker already
+    // has, or is still tracking, is simply not proposed, as a ledgered one
+    // is not — the confirm sheets show nothing new.
+    if (classifyCoros(activity, ctx)) continue;
+    proposals.push(proposalFor(ctx, activity, timezone, filled));
   }
   return { proposals, skipped };
 }
@@ -640,10 +667,10 @@ async function handleApply(
       continue;
     }
 
-    // The same rules preview applied: a Health workout Apex already has, or
-    // one still being tracked, is never imported — only declined.
-    if (provider === 'apple' && decision.action !== 'skip') {
-      const reason = classifyApple(listItem, ctx);
+    // The same rules preview applied: a workout Apex already has, or one
+    // still being tracked, is never imported — only declined (Apple).
+    if (decision.action !== 'skip') {
+      const reason = provider === 'apple' ? classifyApple(listItem, ctx) : classifyCoros(listItem, ctx);
       if (reason) {
         outcome.errors.push({ activityId: decision.activityId, error: reason });
         continue;
@@ -740,10 +767,21 @@ export async function runAutoSync(
   const filled = new Set(ctx.ledgerFilledKeys);
 
   for (const listItem of ctx.activities) {
-    if (ctx.ledgerActivityIds.has(listItem.activityId)) continue;
+    const local = utcToLocal(listItem.startUtc, timezone);
+    // As Apple's ingest: a duplicate of a tracked workout is ledgered as
+    // skipped so it is not weighed again; one beside a session still open is
+    // not, so a later run re-weighs it after the session finishes.
+    const reason = classifyCoros(listItem, ctx);
+    if (reason === 'duplicate') {
+      try {
+        await writeSkip(supabase, userId, provider, listItem.activityId, local.date);
+      } catch (err) {
+        console.error(`[provider-cron] skip ledger failed for ${listItem.activityId}:`, err instanceof Error ? err.message : err);
+      }
+    }
+    if (reason) continue;
 
     const sport = mapSport(listItem.sport);
-    const local = utcToLocal(listItem.startUtc, timezone);
     const durationMin = Math.max(1, Math.round(listItem.durationSec / 60));
     const match = matchActivity(
       { localDate: local.date, startMinutes: local.minutes, durationMin, apexType: sport.type },
