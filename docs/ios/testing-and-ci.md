@@ -71,7 +71,7 @@ say so.
 
 ```yaml
 apexcore-linux:
-  runs-on: ubuntu-latest
+  runs-on: ubuntu-24.04        # pinned: setup-swift@v2 rejects 26.04; unpin rule in ci.yml
   steps:
     - uses: actions/checkout@v7
     - uses: swift-actions/setup-swift@v2
