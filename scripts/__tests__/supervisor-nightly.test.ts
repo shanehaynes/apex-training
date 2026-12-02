@@ -8,12 +8,13 @@
 // markers, against a gh stub that filters runs as gh does. The wiring around
 // it (triggers, job conditions, outputs) is pinned as text: it only runs on
 // GitHub.
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { JQ_TIMEOUT_MS, STUB_JQ } from './gh-stub-jq';
 
 const yml = readFileSync(fileURLToPath(new URL('../../.github/workflows/supervisor.yml', import.meta.url)), 'utf8');
 const BEGIN = '# nightly-check:begin';
@@ -79,7 +80,6 @@ function runBlock(step: string[]): string {
 // the list. fixture.disabled is a disabled CI, which gh finds by name only
 // with --all. Like gh, an object carries only the fields --json names.
 const GH_STUB = `#!/usr/bin/env node
-const { spawnSync } = require('node:child_process');
 const { appendFileSync, readFileSync } = require('node:fs');
 const fixture = JSON.parse(readFileSync(process.env.GH_FIXTURE, 'utf8'));
 const args = process.argv.slice(2);
@@ -104,11 +104,11 @@ if (args[0] === 'run' && args[1] === 'list') {
   process.stderr.write('HTTP 404: Not Found');
   process.exit(1);
 }
-const out = spawnSync('jq', ['-r', flag('--jq')], { input: JSON.stringify(data), encoding: 'utf8' });
+const out = jq(flag('--jq'), data);
 process.stdout.write(out.stdout);
 process.stderr.write(out.stderr);
-process.exit(out.status ?? 1);
-`;
+process.exit(out.status);
+${STUB_JQ}`;
 
 type Run = { createdAt: string; event: string; headBranch: string };
 type View = { jobs: { name: string }[]; conclusion: string };
@@ -118,6 +118,19 @@ const HOUR = 3_600_000;
 /** gh's timestamp form (no milliseconds) for `hours` ago. */
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const ciRun = (hours: number, event = 'schedule'): Run => ({ createdAt: ago(hours), event, headBranch: 'main' });
+
+// A synchronous child blocks the worker, so vitest's own timeout cannot stop
+// it: every spawn here carries its own. A script makes at most one gh call,
+// bounded by the stub's jq timeout, so three times that is a hang. The kill
+// reaches bash only; a stub it started ends on its own jq timeout.
+const SPAWN = { encoding: 'utf8', timeout: 3 * JQ_TIMEOUT_MS, killSignal: 'SIGKILL' } as const;
+
+/** spawnSync that throws when the child timed out or could not start, instead of returning a null status. */
+function spawnOk(cmd: string, args: string[], opts: Omit<SpawnSyncOptionsWithStringEncoding, 'encoding'> = {}) {
+  const r = spawnSync(cmd, args, { ...SPAWN, ...opts });
+  if (r.error) throw new Error(`${cmd} ${args.join(' ')}: ${r.error.message}\n${r.stderr ?? ''}`);
+  return r;
+}
 
 const NIGHTLY_ID = '42499798880';
 const MISSED = "action=ACTION CI's nightly has not run in 24 hours (newest: ";
@@ -146,7 +159,7 @@ afterAll(() => {
 });
 
 function execOk(cmd: string, args: string[]) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8' });
+  const r = spawnOk(cmd, args);
   if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed: ${r.stderr}`);
 }
 
@@ -166,7 +179,7 @@ function check(fixture: Fixture, nightly?: { id: string; attempt: string }) {
   delete env.NIGHTLY_RUN_ID;
   delete env.NIGHTLY_ATTEMPT;
   if (nightly) Object.assign(env, { NIGHTLY_RUN_ID: nightly.id, NIGHTLY_ATTEMPT: nightly.attempt });
-  const r = spawnSync('bash', ['-e', script], { cwd: dir, env, encoding: 'utf8' });
+  const r = spawnOk('bash', ['-e', script], { cwd: dir, env });
   const calls: string[][] = existsSync(`${fx}.calls`)
     ? readFileSync(`${fx}.calls`, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
     : [];
@@ -369,7 +382,7 @@ describe("supervisor.yml's wiring around nightly-check", () => {
     const step = stepLines(yml, 'sweep', '      - name: Sweep');
     expect(step).toContain('          NIGHTLY_ACTION: ${{ needs.nightly.outputs.action }}');
     writeFileSync(join(dir, 'step.sh'), runBlock(step));
-    const r = spawnSync('bash', ['-e', 'step.sh'], { cwd: dir, env: { ...process.env, NIGHTLY_ACTION: nightlyAction }, encoding: 'utf8' });
+    const r = spawnOk('bash', ['-e', 'step.sh'], { cwd: dir, env: { ...process.env, NIGHTLY_ACTION: nightlyAction } });
     return { status: r.status, stderr: r.stderr, actions: readFileSync(join(dir, 'actions.txt'), 'utf8') };
   }
 

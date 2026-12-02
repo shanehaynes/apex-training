@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { STUB_JQ } from './gh-stub-jq';
 
 // The sweep's `── main` block, end to end: the real script copied alone into a
 // throwaway repo, so every section that runs a sibling script finds it missing
@@ -29,7 +30,6 @@ const EVALS_RED = 'ACTION nightly coach evals red, no other job failed';
 // names, so a script that stops asking for one it reads (databaseId) sees null
 // here as it would from GitHub.
 const GH_STUB = `#!/usr/bin/env node
-const { spawnSync } = require('node:child_process');
 const { appendFileSync, readFileSync } = require('node:fs');
 const fixture = JSON.parse(readFileSync(process.env.GH_FIXTURE, 'utf8'));
 const args = process.argv.slice(2);
@@ -44,11 +44,11 @@ if (args[0] === 'run' && args[1] === 'list' && args[args.indexOf('--workflow') +
 else if (args[0] === 'run' && args[1] === 'view' && jobs) data = pick({ jobs });
 else if (args[0] === 'run' && args[1] === 'view') { process.stderr.write('HTTP 404: Not Found'); process.exit(1); }
 else process.exit(0);
-const out = spawnSync('jq', ['-r', args[args.indexOf('--jq') + 1]], { input: JSON.stringify(data), encoding: 'utf8' });
+const out = jq(args[args.indexOf('--jq') + 1], data);
 process.stdout.write(out.stdout);
 process.stderr.write(out.stderr);
-process.exit(out.status ?? 1);
-`;
+process.exit(out.status);
+${STUB_JQ}`;
 
 type Job = { name: string; conclusion: string; status: string };
 const done = (name: string, conclusion: string): Job => ({ name, conclusion, status: 'completed' });

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fingerprint, migrationsAt, parseDatabaseTypes, stampFor } from '../prod-schema-check.mjs';
+import { STUB_JQ } from './gh-stub-jq';
 
 // The babysitter end to end, in a dry run: a throwaway clone with its own bare
 // origin, a gh stub that answers from a fixture through the script's own --jq
@@ -35,19 +36,18 @@ const gitEnv = {
 // a PR's metadata by number, and anything else (comment/merge) as a recorded
 // no-op. Each answer goes through jq with the --jq the script passed, as gh does.
 const GH_STUB = `#!/usr/bin/env node
-const { spawnSync } = require('node:child_process');
 const { appendFileSync, readFileSync } = require('node:fs');
 const fixture = JSON.parse(readFileSync(process.env.GH_FIXTURE, 'utf8'));
 const args = process.argv.slice(2);
 appendFileSync(process.env.GH_FIXTURE + '.calls', JSON.stringify(args) + '\\n');
-const jq = args[args.indexOf('--jq') + 1];
+const filter = args[args.indexOf('--jq') + 1];
 let data;
 if (args[0] === 'api' && args[1].endsWith('/required_status_checks')) data = fixture.protection ?? { strict: true, contexts: [] };
 else if (args[0] === 'pr' && args[1] === 'list') data = fixture.prs ?? [fixture.pr];
 else if (args[0] === 'pr' && args[1] === 'view') data = (fixture.prs ?? [fixture.pr]).find((p) => String(p.number) === args[2]);
 else process.exit(0);
 if (!args.includes('--jq')) { process.stdout.write(JSON.stringify(data)); process.exit(0); }
-const out = spawnSync('jq', ['-r', jq], { input: JSON.stringify(data), encoding: 'utf8' });
+const out = jq(filter, data);
 // fixture.push = { after, head }: once a PR view asks for the field \`after\`
 // (labels: the policy's read; statusCheckRollup: the checks'), GitHub reports
 // \`head\` for that PR from then on — a push landing right after that read.
@@ -59,8 +59,8 @@ if (push && args[1] === 'view' && (args[args.indexOf('--json') + 1] ?? '').split
 }
 process.stdout.write(out.stdout);
 process.stderr.write(out.stderr);
-process.exit(out.status ?? 1);
-`;
+process.exit(out.status);
+${STUB_JQ}`;
 
 describe('merge-babysit.sh: a migration PR merges only onto a production that already has it', { timeout: 120_000 }, () => {
   let tmp: string;

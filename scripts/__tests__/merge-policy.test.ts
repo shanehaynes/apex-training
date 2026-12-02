@@ -345,7 +345,10 @@ describe('merge-policy.mjs end to end: it reads the manifest at the PR head itse
     git('checkout', '-q', 'main'); git('branch', '-qD', 'pr');
     const run = () => {
       try {
-        execFileSync('node', [policy], { cwd: work, env, encoding: 'utf8', input: JSON.stringify({ number: 3, head, paths, labels: [], changed: paths.length }) });
+        execFileSync('node', [policy], {
+          cwd: work, env, encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL',
+          input: JSON.stringify({ number: 3, head, paths, labels: [], changed: paths.length }),
+        });
         return { code: 0, out: '' };
       } catch (e) {
         const err = e as { status: number; stdout: string };
