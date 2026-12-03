@@ -158,6 +158,10 @@ public struct YouRootView: View {
             SettingsLink("Avatar", value: Avatars.avatar(for: model.avatarKey).label, to: YouRoute.avatar, identifier: "you.row.avatar")
             SettingsDivider()
             SettingsLink("Change password", to: YouRoute.password, identifier: "you.row.password")
+            if model.services.visiblePasskeys != nil {
+                SettingsDivider()
+                SettingsLink("Passkeys", to: YouRoute.passkeys, identifier: "you.row.passkeys")
+            }
         }
 
         // ux-review §3.8: the old grouping was the web's page list — three
@@ -249,6 +253,12 @@ public struct YouRootView: View {
         case .name: DisplayNameView(model: model)
         case .avatar: AvatarPickerView(model: model)
         case .password: ChangePasswordView(model: model)
+        case .passkeys:
+            if let passkeys = model.services.passkeys {
+                PasskeysView(model: passkeys)
+            } else {
+                EmptyState(eyebrow: "Passkeys", message: "Passkeys are not available here.", symbol: ApexIcon.key.systemName)
+            }
         case .heartRate: HeartRateZonesView(model: model)
         // `.library` is the Library screen the regrouped row pushes; the two
         // library routes still exist and still land on their own screen, so a

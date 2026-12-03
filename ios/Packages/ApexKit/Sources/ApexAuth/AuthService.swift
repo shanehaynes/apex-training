@@ -1,6 +1,11 @@
 import ApexCore
+import AuthenticationServices
 import Foundation
-import Supabase
+// Passkeys (docs/specs/google-passkey-signin M2) are supabase-swift's
+// experimental API. The SPI import is allowed in this module only: every
+// other module sees Apex's own `Passkey` and `PasskeyFailure` (ApexCore).
+@_spi(Experimental) import Supabase
+import UIKit
 
 public enum AuthState: Equatable, Sendable {
     /// Before the stored session has been read. The root shows a splash, not the
@@ -157,6 +162,84 @@ public final class AuthService {
         if let session = try? await client.auth.session {
             state = .signedIn(userID: session.user.id.uuidString, email: session.user.email)
         }
+    }
+
+    // MARK: - Passkeys
+
+    /// The system passkey sheet against the RP ID GoTrue's options name
+    /// (`apex-training.app`); a success emits SIGNED_IN, so `state` follows as
+    /// it does for a password. Throws a classified `PasskeyFailure`.
+    public func signInWithPasskey(anchor: ASPresentationAnchor) async throws {
+        do {
+            _ = try await client.auth.signInWithPasskey(presentationAnchor: anchor)
+        } catch {
+            throw Self.passkeyFailure(error)
+        }
+    }
+
+    /// Adds a passkey to the signed-in account.
+    public func registerPasskey(anchor: ASPresentationAnchor) async throws -> Passkey {
+        do {
+            return Self.passkey(try await client.auth.registerPasskey(presentationAnchor: anchor))
+        } catch {
+            throw Self.passkeyFailure(error)
+        }
+    }
+
+    public func listPasskeys() async throws -> [Passkey] {
+        do {
+            return try await client.auth.listPasskeys().map(Self.passkey)
+        } catch {
+            throw Self.passkeyFailure(error)
+        }
+    }
+
+    public func renamePasskey(id: String, name: String) async throws -> Passkey {
+        guard let uuid = UUID(uuidString: id) else { throw PasskeyFailure.other }
+        do {
+            return Self.passkey(try await client.auth.renamePasskey(id: uuid, friendlyName: name))
+        } catch {
+            throw Self.passkeyFailure(error)
+        }
+    }
+
+    public func deletePasskey(id: String) async throws {
+        guard let uuid = UUID(uuidString: id) else { throw PasskeyFailure.other }
+        do {
+            try await client.auth.deletePasskey(id: uuid)
+        } catch {
+            throw Self.passkeyFailure(error)
+        }
+    }
+
+    /// The app's own window, for the passkey sheet to present from. The
+    /// toast window sits one level above it and is never key, so the key
+    /// window at `.normal` level is the one.
+    public static func presentationAnchor() -> ASPresentationAnchor? {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+        return windows.first { $0.isKeyWindow && $0.windowLevel == .normal }
+            ?? windows.first { $0.windowLevel == .normal }
+    }
+
+    /// Every passkey error, classified for `PasskeyOutcome.message`: the
+    /// sheet's cancel (silent), iOS 18's "this authenticator already has
+    /// one", no network, and GoTrue's `error_code`. Anything else is `.other`.
+    public nonisolated static func passkeyFailure(_ error: Error) -> PasskeyFailure {
+        if let failure = error as? PasskeyFailure { return failure }
+        if let authorization = error as? ASAuthorizationError {
+            if authorization.code == .canceled { return .canceled }
+            if #available(iOS 18.0, *), authorization.code == .matchedExcludedCredential { return .alreadyRegistered }
+            return .other
+        }
+        if error is URLError { return .network }
+        if let auth = error as? AuthError { return PasskeyFailure.from(errorCode: auth.errorCode.rawValue) }
+        return .other
+    }
+
+    private nonisolated static func passkey(_ item: PasskeyListItem) -> Passkey {
+        Passkey(id: item.id.uuidString.lowercased(), name: item.friendlyName, createdAt: item.createdAt, lastUsedAt: item.lastUsedAt)
     }
 
     private static func readable(_ error: Error) -> String {

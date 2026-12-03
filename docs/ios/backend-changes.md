@@ -583,6 +583,22 @@ No new endpoint; two changes to `/api/workout-sessions` the app consumes in M2.
   flushed more than a week late now lands with its real time instead of being re-sent
   unstamped. `start` keeps its week.
 
+## Passkeys (docs/specs/google-passkey-signin M2)
+
+No Apex endpoint; the app reads GoTrue directly, as the web does (M1).
+
+### `GET <supabase>/auth/v1/settings` (public, `apikey: <anon key>`)
+Read on the sign-in screen and after each sign-in (`AuthSettings.fetch`, ApexCore). The app
+uses `passkeys_enabled` alone: true shows *Sign in with a passkey* and You › Account ›
+Passkeys. `external.google` and `disable_signup` are decoded for parity with the web, and
+unused on iOS. Fails closed: no network, a non-2xx answer, an unparseable body, or a field
+that is absent or not a boolean all read as off, and email + password never wait on it. The
+passkey calls themselves are supabase-swift 2.55.1's experimental API (`/auth/v1/passkeys/…`),
+behind `@_spi(Experimental)` in `ApexAuth` only.
+
+### `POST /api/terms-acceptance`: the 18+ refusal (M3 must answer exactly this)
+An account with no 18+ attestation gets HTTP 400 with body `{"error":"age-confirmation-required"}`; the app maps that to R12's sentence (`TermsAcceptanceRefusal`) on the terms screen and after set-password.
+
 ## Not in this roadmap (Backlog)
 `device_tokens` migration + `/api/devices` + APNs sender (push).
 

@@ -110,6 +110,9 @@ struct RootView: View {
                         await model.signUp(email: email, captchaToken: token, ageConfirmed: ageConfirmed)
                     }
                 ),
+                // Only when GoTrue reports passkeys on (R8, R9): off, the
+                // screen is the one it was before passkeys.
+                passkey: model.passkeyOptions,
                 onSignIn: { email, password in
                     await model.signIn(email: email, password: password)
                 },
@@ -121,6 +124,7 @@ struct RootView: View {
                 if let reason { ToastBus.shared.post(reason, level: .failure) }
                 model.replayParkedLink()
             }
+            .task { await model.loadAuthSettings() }
         case .needsPassword(_, let email):
             SetPasswordView(
                 email: email,
@@ -150,6 +154,7 @@ struct RootView: View {
                             termsURL: AppConfig.publicOrigin.appendingPathComponent("terms"),
                             privacyURL: AppConfig.publicOrigin.appendingPathComponent("privacy"),
                             you: model.you,
+                            refusal: model.termsRefusal,
                             onAccept: { await model.acceptUpdatedTerms() },
                             onSignOut: { model.signOut() }
                         )

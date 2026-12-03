@@ -33,6 +33,19 @@ public struct SignUpOptions {
     }
 }
 
+/// Passkey sign-in's half of the screen (docs/specs/google-passkey-signin
+/// R9): set only when GoTrue reports passkeys on, so a build that merges
+/// with the dashboard toggle off shows exactly the screen it had before.
+public struct PasskeyOptions {
+    /// Runs the system passkey sheet → nil on success or a cancel (the sheet
+    /// has said everything), else the sentence to show.
+    public let signIn: () async -> String?
+
+    public init(signIn: @escaping () async -> String?) {
+        self.signIn = signIn
+    }
+}
+
 /// Email + password, with the content types AutoFill and Face ID need. With
 /// `signUp` set, a Create account mode sits beside it: email, the terms and
 /// 18+ toggles, a Turnstile check, then an invite by email — the password is
@@ -42,6 +55,7 @@ public struct SignUpOptions {
 public struct SignInView: View {
     private let inviteContact: URL?
     private let signUp: SignUpOptions?
+    private let passkey: PasskeyOptions?
     private let onSignIn: (String, String) async -> String?
     private let onForgotPassword: (String) async -> String?
 
@@ -54,6 +68,7 @@ public struct SignInView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var isWorking = false
+    @State private var isUsingPasskey = false
     @State private var problem: String?
     @State private var notice: String?
     @FocusState private var focus: Field?
@@ -65,11 +80,13 @@ public struct SignInView: View {
     public init(
         inviteContact: URL? = nil,
         signUp: SignUpOptions? = nil,
+        passkey: PasskeyOptions? = nil,
         onSignIn: @escaping (String, String) async -> String?,
         onForgotPassword: @escaping (String) async -> String?
     ) {
         self.inviteContact = inviteContact
         self.signUp = signUp
+        self.passkey = passkey
         self.onSignIn = onSignIn
         self.onForgotPassword = onForgotPassword
     }
@@ -156,7 +173,7 @@ public struct SignInView: View {
 
                 // An identifier, not the label: the mode picker's segment is also "Sign in".
                 ApexButton("Sign in", isLoading: isWorking) { submit() }
-                    .disabled(email.isEmpty || password.isEmpty)
+                    .disabled(email.isEmpty || password.isEmpty || isUsingPasskey)
                     .accessibilityIdentifier("signin.submit")
 
                 Button("Forgot password?") {
@@ -175,6 +192,38 @@ public struct SignInView: View {
                 .foregroundStyle(ApexColor.textMuted)
                 .frame(minHeight: 44)
 
+                if let passkey {
+                    orDivider
+                    ApexButton("Sign in with a passkey", kind: .secondary, isLoading: isUsingPasskey) {
+                        signIn(with: passkey)
+                    }
+                    .disabled(isWorking)
+                    .accessibilityIdentifier("signin.passkey")
+                }
+    }
+
+    /// A hairline either side of "or" — the web's `.auth-divider`, in tokens.
+    private var orDivider: some View {
+        HStack(spacing: Spacing.md) {
+            Rectangle().fill(ApexColor.borderSubtle).frame(height: 1)
+            Text("or")
+                .font(.apex(.display, size: TypeScale.xs, relativeTo: .caption))
+                .foregroundStyle(ApexColor.textMuted)
+            Rectangle().fill(ApexColor.borderSubtle).frame(height: 1)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func signIn(with passkey: PasskeyOptions) {
+        guard !isWorking, !isUsingPasskey else { return }
+        focus = nil
+        isUsingPasskey = true
+        Task {
+            problem = nil
+            notice = nil
+            problem = await passkey.signIn()
+            isUsingPasskey = false
+        }
     }
 
     @ViewBuilder
@@ -306,7 +355,7 @@ public struct SignInView: View {
     }
 
     private func submit() {
-        guard !email.isEmpty, !password.isEmpty, !isWorking else { return }
+        guard !email.isEmpty, !password.isEmpty, !isWorking, !isUsingPasskey else { return }
         focus = nil
         isWorking = true
         Task {
