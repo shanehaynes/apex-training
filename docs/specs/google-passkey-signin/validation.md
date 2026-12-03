@@ -11,28 +11,31 @@ with the requirements.
 
 | Req | Proof | Kind | Status |
 |---|---|---|---|
-| R1 | Web: `src/lib/auth/__tests__/settings.test.ts`. Settings on/off map to the buttons, and a non-200 response or a thrown fetch hides both. `passkey-signin.spec.ts` and `google-signin.spec.ts` "absent when settings say off". iOS: `AuthSettingsTests` for present, absent and malformed input, and `SignInView` without `PasskeyOptions` rendering no button (the unchanged snapshot). | unit · e2e | not proven |
-| R2 | Web: `auth-providers.css` uses only `var(--…)` tokens, with no hex except inside the Google mark's SVG, checked by a unit test that reads the file. `src/styles/app.css` is not in the diff. Shots `auth-card-providers` in `shots-phone` and `shots-desktop`. iOS: the sign-in snapshot with the passkey option. | unit · screenshot | not proven |
-| R3 | `src/lib/auth/__tests__/appleDevice.test.ts` UA table. `passkey-signin.spec.ts`: visible with a macOS Chrome UA, absent with Windows Chrome, absent in Create account mode, absent when `PublicKeyCredential` is deleted by an init script. | unit · e2e | not proven |
-| R4 | `passkey-signin.spec.ts`. The routed `/auth/v1/passkeys/authentication/options` and `/verify` sign in, with a CDP virtual authenticator, or a stubbed `navigator.credentials.get` if CDP is unavailable. A `NotAllowedError` shows no `.auth-error`, and a verify 400 shows the sentence. | e2e | not proven |
-| R5 | `passkey-signin.spec.ts` "profile section", run against routed `GET/PATCH/DELETE /auth/v1/passkeys` and registration options/verify. It lists two passkeys, adds one, renames one, and removes one only after the confirmation, which names it. It is absent on a Windows UA. | e2e | not proven |
-| R6 | `api/_lib/handlers/__tests__/account.test.ts`. The export includes `passkeys` with exactly id, friendly_name, created_at and last_used_at. A list failure yields `[]` and a 200. | unit | not proven |
-| R7 | `SmokeUITests.testPasskeySignInSignsIn` (mock): `signin.passkey` exists and tapping it reaches the signed-in tab bar. `AuthServicePasskeyTests`: canceled maps to silent and other errors map to a sentence (outcome mapping only; the SDK call is injected). | UI test · unit | not proven |
-| R8 | `SmokeUITests.testPasskeysListAddsAndRemoves` (mock): You → Account → Passkeys, add one (the list grows), remove it with a confirmation (the list shrinks). | UI test | not proven |
-| R9 | The two UI tests above pass with `-apexMockPasskeys` and no local server. | UI test | not proven |
-| R10 | `docs/ios/app-store.md` diff: the §2 4.8 line and the §7 passkey note, recording step and build step. Shane reads it in the M2 PR. | review | not proven |
-| R11 | `google-signin.spec.ts`. The button appears in both modes, and clicking it navigates to `**/auth/v1/authorize?provider=google&redirect_to=<origin>` (captured by `page.route`). A `#access_token=…` landing signs in. `supabaseClient.ts` has no `flowType: 'pkce'` (the unit test from M1 asserts the options object). | e2e · unit | not proven |
-| R12 | Live stack (stack-locked): a confirmed email user, then an id-token sign-in with a matching verified email, gives one `auth.users` row and two identities. If the local stack cannot mint a Google id token, Shane proves this in production rollout step 2.9 with his own Gmail account, which already has an Apex account. | integration · production check | not proven |
-| R13 | `api/_lib/handlers/__tests__/signup.test.ts`: new address → `createUser` then `generateLink`; pending address → `generateLink` only; a createUser "already registered" race → `generateLink`. Stack-locked integration `e2e/live/signup-hook.spec.ts` (or `scripts/__tests__`) with the hook on: public `signUp` → 403 with the hook message; new-address `signInWithOtp` → refused; `/api/signup` → user created and invite generated; an existing password sign-in → session. | unit · integration | not proven |
-| R14 | `termsAcceptance.test.ts`: an email account needs no body; an unstamped Google account → 400 `age-confirmation-required`, then 200 with a stamp; a stamp failure → 500 with no ledger row; an already-stamped Google account → 200 with no body. `profile.test.ts`: `ageConfirmationRequired` for each case. `google-signin.spec.ts` "terms gate asks 18+": the box shows and Accept stays disabled until it is ticked, and the POST body has `ageConfirmed: true`. | unit · e2e | not proven |
-| R15 | `linkError.test.ts`: `access_denied`, `signup_disabled` and the hook's message each map to their sentence, never `expiredMessage`. `google-signin.spec.ts` covers the `?error=access_denied` landing. | unit · e2e | not proven |
-| R16 | Live stack: an insert into `auth.users` with `raw_user_meta_data = {"full_name":"Ada Lovelace"}` gives `profiles.display_name = 'Ada Lovelace'`; without it, the email prefix (the existing rule). This is a stack-locked SQL test. | integration | not proven |
-| R17 | Review of the M1, M2 and M3 diffs by the `reviewer` agent, against Article V: no new banner, toast, badge, post-sign-in sheet or default-on control. Grep the diffs for new tip ids (none). | review | not proven |
+| R1 | `src/lib/auth/__tests__/settings.test.ts`: on, off, a non-200 response and a thrown fetch, with the last two hiding everything. `passkey-signin.spec.ts` "absent when settings say off". | unit · e2e | not proven |
+| R2 | A unit test reads `auth-providers.css`: every colour is `var(--…)`, and the only hex values are inside the Google mark's SVG. `git diff --stat` has no `src/styles/app.css`. Shots `auth-card-providers` in `shots-phone` and `shots-desktop`. | unit · screenshot | not proven |
+| R3 | `appleDevice.test.ts` UA table. `passkey-signin.spec.ts`: visible with a macOS Chrome UA; absent with Windows Chrome, in Create account mode, and with `PublicKeyCredential` deleted by an init script. | unit · e2e | not proven |
+| R4 | `passkey-signin.spec.ts`: routed `/auth/v1/passkeys/authentication/options` and `/verify` sign in, using a CDP virtual authenticator, or a stubbed `navigator.credentials.get` if CDP is unavailable. A `NotAllowedError` shows no `.auth-error`; a verify 400 shows the sentence. | e2e | not proven |
+| R5 | `passkey-signin.spec.ts` "profile section", against routed `GET/PATCH/DELETE /auth/v1/passkeys` and registration options/verify: it lists two, adds one, renames one, and removes one only after the confirmation, which names it. The hint text is present. The section is absent on a Windows UA. | e2e | not proven |
+| R6 | The `account.ts` unit test covers exact fields, and a list failure → `passkeys: null, passkeysUnavailable: true` with a 200. `supabaseAdmin` options unit test (experimental.passkey). A stack-locked check: a row inserted into the local `auth.webauthn_credentials` is listed through the real admin client, and gone after `DELETE /api/account`. | unit · integration | not proven |
+| R7 | `scripts/__tests__/auth-redirect-check.test.ts`: `passkeys_enabled` true and false both pass and are printed. | unit | not proven |
+| R8 | `AuthSettingsTests`: present, absent and malformed. A failed read gives passkeys off (AppModel unit test or mock launch arg). | unit | not proven |
+| R9 | `SmokeUITests.testPasskeySignInSignsIn` (mock): `signin.passkey` exists, and tapping it reaches the signed-in tab bar. The outcome-mapping unit tests: canceled → silent, others → a sentence. The new snapshot with the option; `testSignInScreen` unchanged. | UI test · unit · screenshot | not proven |
+| R10 | `SmokeUITests.testPasskeysListAddsAndRemoves` (mock): You → Account → Passkeys; adding one grows the list; removing it after the confirmation shrinks it. | UI test | not proven |
+| R11 | Both UI tests pass with `-apexMockPasskeys` and no local server. | UI test | not proven |
+| R12 | A unit test on the terms error mapping: `age-confirmation-required` gives the apex-training.app sentence. | unit | not proven |
+| R13 | `grep` in the M2 diff of `docs/ios/app-store.md` finds the §2 4.8 reason and the §7 passkey note, recording step and build step. Shane's read is beyond the gate. | check | not proven |
+| R14 | `google-signin.spec.ts`: the button shows in Sign in mode, and in Create account only with `disable_signup` false. Clicking it navigates to `**/auth/v1/authorize?provider=google&redirect_to=<origin>` (captured by `page.route`). A `#access_token=…` landing signs in. The `supabaseClient` options test asserts no `flowType: 'pkce'`. | e2e · unit | not proven |
+| R15 | `signup.test.ts`: a new address → `createUser` (with the stamp) then `generateLink`; a pending address → `generateLink` only; a 422 race and a 500 race → re-lookup, then the pending path or a 500. The stack-locked hook integration test covers: public `signUp` → 403 with the hook's message; new-address `signInWithOtp` → refused; `/api/signup` → user created and stamped; an existing password sign-in → a session. `auth-redirect-check.test.ts` check-4 cases. | unit · integration | not proven |
+| R16 | `termsAcceptance.test.ts`: an invited email account needs no body; an unstamped Google-born account gets 400, then 200 with a stamp; a stamp failure → 500, no row; a user-read failure → 500, no row; an already-stamped account → 200. `profile.test.ts`: `ageConfirmationRequired` for each case, plus an omitted field on a read failure. `google-signin.spec.ts` "terms gate asks 18+": the box shows and Accept stays disabled until it is ticked; the POST body has `ageConfirmed: true`; a 400 from a gate that started without the flag reveals the box. | unit · e2e | not proven |
+| R17 | `linkError.test.ts` with GoTrue's real shapes, `#error=access_denied&error_code=signup_disabled&error_description=…`, the hook's message, and Google's consent denial (no `error_code`). Each gets its own sentence, never `expiredMessage`. `google-signin.spec.ts` covers the access_denied landing. | unit · e2e | not proven |
+| R18 | The stack-locked SQL test: `full_name` 'Ada Lovelace' → that name; `'  '` and `''` → the email prefix; 200 characters → 80. | integration | not proven |
+| R19 | `DEPLOY_MULTI_USER.md` names the test-key path, and the integration test runs `/api/signup` with Cloudflare's always-pass test secret. An `AuthContext` unit test covers the hook-message mapping. | integration · unit | not proven |
+| R20 | The `reviewer` agent's report on each milestone's diff names Article V and finds no new banner, toast, badge, post-sign-in sheet, default-on control or tip id. Proven at M1; M2 and M3 repeat the check in their own boxes. | review | not proven |
 
 ## Beyond the gate
 - **The real passkey ceremony.** Neither CI nor a simulator can run it against
   apex-training.app (it needs the AASA and a device). After rollout step 1,
-  Shane runs it on the resubmission TestFlight build:
+  Shane runs it on the resubmission TestFlight build. This also shows the AASA `webcredentials` path for real:
   1. Add a passkey on the iPhone.
   2. Sign out, then sign in with it.
   3. Sign in on the Mac in Safari and in Chrome with the synced passkey.
@@ -42,7 +45,7 @@ with the requirements.
   1. A fresh Google account creates an account and sees the terms gate with
      the 18+ box.
   2. `raw_app_meta_data.age_confirmed_at` is set.
-  3. His own Gmail account lands in his existing account.
+  3. His own Gmail account lands in his existing account, which shows Supabase's identity linking.
 - **The `app-verifier` agent** drives the web card at the lane's port after M1
   and after M3, and reports with screenshots.
 
