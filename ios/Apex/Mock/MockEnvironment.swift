@@ -66,6 +66,14 @@ import Foundation
 ///                                   inherits another's choice. Under
 ///                                   -apexUITest without it the fake is
 ///                                   undecided and hears nothing.
+///   -apexMockPasskeys               GoTrue reports passkeys on
+///                                   (docs/specs/google-passkey-signin M2): the
+///                                   sign-in screen offers "Sign in with a
+///                                   passkey", which signs in with no sheet,
+///                                   and You → Account → Passkeys lists, adds,
+///                                   renames and removes over an in-memory
+///                                   list that starts with one passkey. Fresh
+///                                   each launch. Without it passkeys are off.
 ///
 /// W7: the sheet's and the builder's writes (`/api/events`, `/api/event-instances`,
 /// `/api/workout-draft`, templates, definitions) are remembered and replayed
@@ -77,10 +85,12 @@ struct MockEnvironment {
     let tokens: any TokenProvider = StaticTokenProvider()
     let transport: FixtureTransport
     let streams: FixtureStreams
+    /// `-apexMockPasskeys`; nil (passkeys off) without it.
+    let passkeys: PasskeyBackend?
 
     /// `termsStale` overrides `-apexMockTermsStale` for the unit tests, which
     /// cannot set launch arguments.
-    init(termsStale: Bool? = nil) {
+    init(termsStale: Bool? = nil, passkeys: Bool? = nil) {
         let failing = Self.argument("-apexMockFail")
         var failOnce: (route: String, count: Int)?
         if let route = Self.argument("-apexMockFailOnce") {
@@ -97,6 +107,9 @@ struct MockEnvironment {
             termsStaleOn: Self.argument("-apexMockTermsStaleOn")
         )
         streams = FixtureStreams()
+        self.passkeys = (passkeys ?? CommandLine.arguments.contains("-apexMockPasskeys"))
+            ? MockPasskeys(clock: clock).backend
+            : nil
     }
 
     /// `-apexMockHealth <state>`: see the flag list above. The choice lives in
@@ -150,6 +163,49 @@ struct MockEnvironment {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
         return args[i + 1]
+    }
+}
+
+/// The server's passkey list, in memory: Add appends one named for the
+/// device as GoTrue's registration does, Rename and Remove act on the id, and
+/// an unknown id is refused as GoTrue refuses it.
+@MainActor
+final class MockPasskeys {
+    private var items: [Passkey]
+    private let clock: any ApexClock
+
+    init(clock: any ApexClock) {
+        self.clock = clock
+        items = [Passkey(
+            id: "00000000-0000-4000-8000-000000000001", name: "iPhone",
+            createdAt: clock.now.addingTimeInterval(-7 * 86_400), lastUsedAt: clock.now.addingTimeInterval(-86_400)
+        )]
+    }
+
+    nonisolated deinit {}
+
+    var backend: PasskeyBackend {
+        PasskeyBackend(
+            list: { self.items },
+            add: {
+                let added = Passkey(
+                    id: UUID().uuidString.lowercased(), name: "iPhone \(self.items.count + 1)",
+                    createdAt: self.clock.now, lastUsedAt: nil
+                )
+                self.items.append(added)
+                return added
+            },
+            rename: { id, name in
+                guard let index = self.items.firstIndex(where: { $0.id == id }) else { throw PasskeyFailure.other }
+                let old = self.items[index]
+                self.items[index] = Passkey(id: id, name: name, createdAt: old.createdAt, lastUsedAt: old.lastUsedAt)
+                return self.items[index]
+            },
+            remove: { id in
+                guard self.items.contains(where: { $0.id == id }) else { throw PasskeyFailure.other }
+                self.items.removeAll { $0.id == id }
+            }
+        )
     }
 }
 

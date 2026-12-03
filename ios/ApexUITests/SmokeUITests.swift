@@ -1570,3 +1570,79 @@ extension SmokeUITests {
         add(shot)
     }
 }
+
+// MARK: - Passkeys (docs/specs/google-passkey-signin M2)
+
+extension SmokeUITests {
+    /// `-apexMockPasskeys` is GoTrue reporting passkeys on: the sign-in screen
+    /// offers the option under the password form, and the mock's passkey is
+    /// always accepted, so one tap reaches the tabs (R9, R11).
+    func testPasskeySignInSignsIn() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-apexUITest", "-apexMockClient", "-apexMockPasskeys"]
+        app.launch()
+
+        let passkey = app.buttons["signin.passkey"]
+        XCTAssertTrue(passkey.waitForExistence(timeout: 10), "the option shows when the settings say on")
+        XCTAssertEqual(passkey.label, "Sign in with a passkey")
+        XCTAssertTrue(app.textFields["signin.email"].exists, "email and password stay")
+        passkeyShot(app, name: "passkeys-01-sign-in")
+
+        passkey.tap()
+        XCTAssertTrue(app.tabBars.buttons["Schedule"].waitForExistence(timeout: 20), "a passkey signs in")
+    }
+
+    /// You → Account → Passkeys: the mock's one passkey is listed; Add grows
+    /// the list; Remove asks first, naming the passkey, and only then
+    /// shrinks it (R10, R11).
+    func testPasskeysListAddsAndRemoves() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-apexUITest", "-apexMockClient", "-apexMockPasskeys"]
+        app.launch()
+
+        let passkey = app.buttons["signin.passkey"]
+        XCTAssertTrue(passkey.waitForExistence(timeout: 10))
+        passkey.tap()
+        let youTab = app.tabBars.buttons["You"]
+        XCTAssertTrue(youTab.waitForExistence(timeout: 20))
+        youTab.tap()
+
+        let row = app.buttons["you.row.passkeys"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "You → Account has the Passkeys row")
+        row.tap()
+
+        let menus = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'passkeys.menu.'"))
+        waitForCount(menus, 1, "the mock starts with one passkey")
+        let add = app.buttons["passkeys.add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        waitForCount(menus, 2, "Add grows the list")
+        passkeyShot(app, name: "passkeys-02-list")
+
+        menus.element(boundBy: 1).tap()
+        let remove = app.buttons["Remove"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        // An action sheet can list its button twice (the sheet and its popover form).
+        let confirm = app.buttons["passkeys.remove.confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Remove asks first")
+        XCTAssertTrue(app.staticTexts["Remove “iPhone 2”?"].exists, "the confirmation names the passkey")
+        XCTAssertEqual(menus.count, 2, "nothing is removed before the confirmation")
+        passkeyShot(app, name: "passkeys-03-confirm")
+        confirm.tap()
+        waitForCount(menus, 1, "confirming removes it")
+    }
+
+    private func waitForCount(_ query: XCUIElementQuery, _ count: Int, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        let predicate = NSPredicate { object, _ in (object as? XCUIElementQuery)?.count == count }
+        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: query)], timeout: 10)
+        XCTAssertEqual(result, .completed, "\(message): \(query.count) ≠ \(count)", file: file, line: line)
+    }
+
+    private func passkeyShot(_ app: XCUIApplication, name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}

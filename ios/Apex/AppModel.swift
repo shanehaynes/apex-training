@@ -113,6 +113,16 @@ final class AppModel {
     private(set) var liveUpdatesUnavailable = false
     /// The one consumer of the hub's availability stream (#223).
     private var realtimeStatus: Task<Void, Never>?
+    /// GoTrue reports passkeys on (`GET /auth/v1/settings`,
+    /// docs/specs/google-passkey-signin R8). False until a read says so, and
+    /// after any read that fails: the option never shows on a guess.
+    private(set) var passkeysEnabled = false
+    /// You → Account → Passkeys for the signed-in account. Nil until `ensureQueue`.
+    private(set) var passkeys: PasskeysModel?
+    #if DEBUG
+    /// `-apexMockPasskeys`: the mock's in-memory passkeys. Nil otherwise.
+    private var mockPasskeys: PasskeyBackend?
+    #endif
 
     init(auth: AuthService) {
         self.auth = auth
@@ -170,6 +180,7 @@ final class AppModel {
         self.hub = nil
         self.schedule = Self.makeSchedule(client: client, cache: mock.cache, clock: mock.clock, streams: mock.streams, realtime: nil)
         self.analytics = Self.makeAnalytics(client: client, cache: mock.cache, clock: mock.clock, realtime: nil)
+        self.mockPasskeys = mock.passkeys
         watchTerms(client)
     }
 
@@ -278,6 +289,9 @@ final class AppModel {
         ))
         meals = mealsModel
 
+        let passkeysModel = passkeyBackend().map { PasskeysModel(isEnabled: passkeysEnabled, backend: $0) }
+        passkeys = passkeysModel
+
         you = YouModel(services: YouServices(
             client: client, publicOrigin: AppConfig.publicOrigin, email: email, clock: clock, versionLabel: AppConfig.versionLabel,
             changePassword: { [weak self] password in await self?.changePassword(password) },
@@ -305,7 +319,8 @@ final class AppModel {
             ),
             blocks: BlocksDependencies(client: client, cache: cache, clock: clock, realtime: hub),
             meals: mealsModel,
-            health: health
+            health: health,
+            passkeys: passkeysModel
         ))
 
         let onboardingModel = OnboardingModel(deps: OnboardingModel.Dependencies(
@@ -330,6 +345,8 @@ final class AppModel {
             await checkTerms()
             await syncTimezone()
         }
+        // A restored session never shows sign-in, so the Passkeys row asks here too.
+        Task { await loadAuthSettings() }
     }
 
     /// Mirror the hub's join verdict into observable state (#223): once the
@@ -409,6 +426,73 @@ final class AppModel {
         await SignUp.submit(
             email: email, captchaToken: captchaToken, ageConfirmed: ageConfirmed,
             baseURL: AppConfig.apiBase, transport: transport
+        )
+    }
+
+    // MARK: - Passkeys (docs/specs/google-passkey-signin M2)
+
+    /// Reads GoTrue's public settings: on the sign-in screen and after a
+    /// sign-in. Fails closed — offline, a 500, a body that does not parse all
+    /// leave the option off. The mock answers from `-apexMockPasskeys`.
+    func loadAuthSettings() async {
+        let enabled: Bool
+        if auth == nil {
+            #if DEBUG
+            enabled = mockPasskeys != nil
+            #else
+            enabled = false
+            #endif
+        } else {
+            enabled = await AuthSettings.fetch(
+                supabaseURL: AppConfig.supabaseURL, anonKey: AppConfig.supabaseAnonKey, transport: transport
+            ).passkeys
+        }
+        passkeysEnabled = enabled
+        passkeys?.isEnabled = enabled
+    }
+
+    /// The sign-in screen's passkey button: nil on success or a cancel, else
+    /// the sentence. A success emits SIGNED_IN, which moves `state` the way a
+    /// password does — terms gate included.
+    func signInWithPasskey() async -> String? {
+        guard let auth else {
+            #if DEBUG
+            // The mock has no authenticator: its passkey is always accepted.
+            if mockPasskeys != nil {
+                mockState = .signedIn(userID: "ios-fixture-user", email: "agent@apex.local")
+                return nil
+            }
+            #endif
+            return PasskeyOutcome.message(for: .other, during: .signIn)
+        }
+        guard let anchor = AuthService.presentationAnchor() else {
+            return PasskeyOutcome.message(for: .other, during: .signIn)
+        }
+        do {
+            try await auth.signInWithPasskey(anchor: anchor)
+            return nil
+        } catch {
+            return PasskeyOutcome.message(for: AuthService.passkeyFailure(error), during: .signIn)
+        }
+    }
+
+    /// The live calls, or the mock's list; nil when neither exists.
+    private func passkeyBackend() -> PasskeyBackend? {
+        guard let auth else {
+            #if DEBUG
+            return mockPasskeys
+            #else
+            return nil
+            #endif
+        }
+        return PasskeyBackend(
+            list: { try await auth.listPasskeys() },
+            add: {
+                guard let anchor = AuthService.presentationAnchor() else { throw PasskeyFailure.other }
+                return try await auth.registerPasskey(anchor: anchor)
+            },
+            rename: { id, name in try await auth.renamePasskey(id: id, name: name) },
+            remove: { id in try await auth.deletePasskey(id: id) }
         )
     }
 
@@ -631,6 +715,11 @@ final class AppModel {
             let status = try await client.send(.termsAcceptance, as: TermsStatus.self)
             guard status.current else { return "The acceptance was not recorded. Try again." }
         } catch {
+            // R12: an account with no 18+ attestation (one Google created on
+            // the web) is told where to give it, not shown a raw code.
+            if let apiError = error as? APIError, let sentence = TermsAcceptanceRefusal.message(for: apiError) {
+                return sentence
+            }
             return Self.readable(error)
         }
         termsUpdate = nil
@@ -707,6 +796,7 @@ final class AppModel {
         coachServices = nil
         you?.shutdown()
         you = nil
+        passkeys = nil
         meals?.stop()
         meals = nil
         onboarding = nil

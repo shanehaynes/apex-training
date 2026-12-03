@@ -37,6 +37,9 @@ public struct YouServices: Sendable {
     public var meals: MealsModel?
     /// Apple Health (W16); nil hides the row.
     public var health: HealthServices?
+    /// You → Account → Passkeys (docs/specs/google-passkey-signin R10); nil,
+    /// or a model GoTrue's settings switched off, hides the row.
+    public var passkeys: PasskeysModel?
 
     public init(
         client: ApexClient, publicOrigin: URL, email: String?, timeZone: TimeZone = .current,
@@ -49,7 +52,8 @@ public struct YouServices: Sendable {
         library: LibraryDependencies? = nil,
         blocks: BlocksDependencies? = nil,
         meals: MealsModel? = nil,
-        health: HealthServices? = nil
+        health: HealthServices? = nil,
+        passkeys: PasskeysModel? = nil
     ) {
         self.client = client
         self.publicOrigin = publicOrigin
@@ -66,6 +70,7 @@ public struct YouServices: Sendable {
         self.blocks = blocks
         self.meals = meals
         self.health = health
+        self.passkeys = passkeys
     }
 
     /// `<origin>/api/mcp` — what an AI app is given as its server URL.
@@ -77,6 +82,8 @@ public struct YouServices: Sendable {
 /// The screens the You root pushes.
 public enum YouRoute: Hashable, Sendable {
     case name, avatar, password
+    /// You → Account → Passkeys.
+    case passkeys
     case heartRate
     /// W10: the exercise library, one exercise, the workout library.
     case library, exercise(id: String), workoutLibrary
