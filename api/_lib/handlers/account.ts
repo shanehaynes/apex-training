@@ -123,6 +123,7 @@ const REDACTED_TABLES = {
   oauth_clients: 'OAuth client registrations belong to the connecting application, not to your account data.',
   oauth_codes: 'Short-lived OAuth authorization codes; they expire within minutes and are not exported.',
   password: 'Your password is stored only as a hash by Supabase Auth. Apex never sees it, and it is not exported.',
+  passkeys: 'Each passkey\'s public key and credential id are stored by Supabase Auth and are not exported. Its name and dates are in the passkeys list below.',
 } as const;
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
@@ -220,6 +221,32 @@ async function readSummary(supabase: Admin, table: keyof typeof SUMMARIES, userI
   return rows.map(row => Object.fromEntries(columns.map(column => [column, row[column]])));
 }
 
+/**
+ * The athlete's passkeys, named fields only: GoTrue keeps them in
+ * auth.webauthn_credentials, which PostgREST cannot reach, so they come
+ * through the admin API. Never the public key or credential id.
+ *
+ * Unlike a table, a failed read does not fail the export: it is reported as
+ * unavailable (null, and passkeysUnavailable) so the download never claims
+ * there are none. supabase-js throws rather than returns on a malformed id,
+ * hence the catch as well as the error check.
+ */
+async function readPasskeys(supabase: Admin, userId: string) {
+  try {
+    const { data, error } = await supabase.auth.admin.passkey.listPasskeys({ userId });
+    if (error || !Array.isArray(data)) throw new Error(error?.message ?? 'not a list');
+    return data.map(p => ({
+      id: p.id,
+      friendly_name: p.friendly_name ?? null,
+      created_at: p.created_at,
+      last_used_at: p.last_used_at ?? null,
+    }));
+  } catch (err) {
+    console.error('[api/account] passkey list failed:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
 async function buildExport(supabase: Admin, userId: string) {
   // The authentication record first: if it cannot be read there is no
   // complete export, and nothing else is worth reading. The email address and
@@ -275,6 +302,7 @@ async function buildExport(supabase: Admin, userId: string) {
   // table's: an empty summary would be a wrong record presented as a download.
   const mcpTokenSummary = await readSummary(supabase, 'mcp_tokens', userId);
   const providerConnectionSummary = await readSummary(supabase, 'provider_connections', userId);
+  const passkeys = await readPasskeys(supabase, userId);
 
   return {
     exportedAt: new Date().toISOString(),
@@ -283,6 +311,7 @@ async function buildExport(supabase: Admin, userId: string) {
     notes: REDACTED_TABLES,
     mcpTokenSummary,
     providerConnectionSummary,
+    ...(passkeys ? { passkeys } : { passkeys: null, passkeysUnavailable: true }),
     data,
   };
 }
@@ -360,7 +389,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // afterwards there is no account left to tell.
   //
   // Deleting the auth user cascades into every table that references it,
-  // which is all of USER_DATA_TABLES — verified by api/__tests__/account.test.ts.
+  // which is all of USER_DATA_TABLES — verified by api/__tests__/account.test.ts
+  // — and into GoTrue's own auth.webauthn_credentials, the passkeys (proven by
+  // api/__tests__/integration/account-passkeys.integration.test.ts).
   const { error } = await supabase.auth.admin.deleteUser(userId);
   if (error) {
     console.error('[api/account] auth delete failed:', error.message);
