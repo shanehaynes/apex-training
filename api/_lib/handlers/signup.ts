@@ -10,6 +10,13 @@ import { publicOrigin } from '../oauth/common.js';
 // password sign-in, which every shipped iOS build does without a token. So
 // this is the one door.
 //
+// A new address is created with the admin API first (no password, the 18+
+// stamp set at creation), and only then invited. GoTrue's Before User Created
+// hook (phase61_signup_hook.sql) refuses every other way to create an account
+// except Google, and admin create-user is the one path it does not see;
+// generate_link for a user that already exists takes no hook either. So this
+// door keeps working whether or not the hook is on (docs/specs/google-passkey-signin, R15).
+//
 // It sends an *invite*, not a signup confirmation, and takes no password.
 // A password chosen before the address is proven lets whoever asks first
 // squat an address and own the account its real owner later confirms. With
@@ -99,16 +106,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  const existing = await findUser(email);
+  let existing = await findUser(email);
   if (existing === 'error') {
     res.status(500).json({ error: 'Sign-up failed — try again later.' });
     return;
   }
-  if (existing?.confirmed) {
+  // A new address: create it, stamped, before the invite. Only an address
+  // created here is stamped by the create itself; an existing one (pending,
+  // or created by a racing request) is stamped below, as before.
+  let createdHere = false;
+  if (!existing) {
+    const created = await createStampedUser(supabase, email);
+    if (created) {
+      existing = { id: created, confirmed: false };
+      createdHere = true;
+    } else {
+      // Any failure may be a racing request that created it first (422
+      // email_exists): look again, and take the pending path if it is there.
+      existing = await findUser(email);
+      if (!existing || existing === 'error') {
+        res.status(500).json({ error: 'Sign-up failed — try again later.' });
+        return;
+      }
+    }
+  }
+  if (existing.confirmed) {
     res.status(200).json({ status: 'pending' });
     return;
   }
-  if (existing && !(await underAddressLimit(supabase, existing.id, res))) return;
+  if (!(await underAddressLimit(supabase, existing.id, res))) return;
 
   const { data, error } = await supabase.auth.admin.generateLink({
     type: 'invite',
@@ -124,20 +150,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(500).json({ error: 'Sign-up failed — try again later.' });
     return;
   }
-  if (!existing && !(await underAddressLimit(supabase, data.user.id, res))) return;
 
   // The 18+ attestation, on record with the account: when, not just that.
   // app_metadata, not generate_link's `data`: GoTrue applies `data` only when
   // it creates the user (a pending address would keep none), and
   // user_metadata is the user's own to rewrite. Merged by GoTrue, so the
   // provider fields beside it survive. Before the mail: no record, no link.
-  const { error: stampErr } = await supabase.auth.admin.updateUserById(data.user.id, {
-    app_metadata: { age_confirmed_at: new Date().toISOString() },
-  });
-  if (stampErr) {
-    console.error('[signup] age stamp failed:', stampErr.message);
-    res.status(500).json({ error: 'Sign-up failed — try again later.' });
-    return;
+  if (!createdHere) {
+    const { error: stampErr } = await supabase.auth.admin.updateUserById(data.user.id, {
+      app_metadata: { age_confirmed_at: new Date().toISOString() },
+    });
+    if (stampErr) {
+      console.error('[signup] age stamp failed:', stampErr.message);
+      res.status(500).json({ error: 'Sign-up failed — try again later.' });
+      return;
+    }
   }
 
   try {
@@ -173,6 +200,24 @@ async function underAddressLimit(supabase: Admin, userId: string, res: VercelRes
     return false;
   }
   return true;
+}
+
+/**
+ * Creates the address with no password, unconfirmed, and the 18+ stamp in
+ * app_metadata from the first moment it exists. Its id, or null on any
+ * failure (the caller looks the address up again).
+ */
+async function createStampedUser(supabase: Admin, email: string): Promise<string | null> {
+  const { data, error } = await supabase.auth.admin.createUser({
+    email,
+    email_confirm: false,
+    app_metadata: { age_confirmed_at: new Date().toISOString() },
+  });
+  if (error || !data?.user) {
+    console.error('[signup] createUser failed:', error?.code, error?.message);
+    return null;
+  }
+  return data.user.id;
 }
 
 /**

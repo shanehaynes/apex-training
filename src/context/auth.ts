@@ -68,6 +68,8 @@ export interface AuthContextValue {
   /** null = not yet known (loading, or the profile fetch failed). The server
    *  gate is the actual enforcement, so an unknown state never blocks. */
   termsStatus: TermsStatus | null;
+  /** R16: the terms gate must collect the 18+ attestation (an account Google created). */
+  ageConfirmationRequired: boolean;
   /** Error carried by an expired/used invite or recovery link, for LoginView. */
   linkError: AuthLinkError | null;
   signIn: (email: string, password: string) => Promise<string | null>;
@@ -78,6 +80,8 @@ export interface AuthContextValue {
   /** The system passkey sheet, then a session. Null on success and on a cancel (R4); else a sentence. */
   signInWithPasskey: () => Promise<string | null>;
   passkeys: PasskeyActions;
+  /** Google's OAuth redirect (R14). Null when the page is leaving for Google; else a sentence. */
+  signInWithGoogle: () => Promise<string | null>;
   /** `captchaToken` is the Turnstile token; with one, sign-up goes through /api/signup, `password` is ignored and `ageConfirmed` is the 18+ attestation. */
   signUp: (email: string, password: string, captchaToken?: string, ageConfirmed?: boolean) => Promise<SignUpResult>;
   signOut: () => Promise<void>;
@@ -105,8 +109,8 @@ export interface AuthContextValue {
   /** Save/replace the user's Anthropic API key. Returns an error message, or null on success. */
   saveAnthropicKey: (key: string) => Promise<string | null>;
   removeAnthropicKey: () => Promise<boolean>;
-  /** Write an acceptance row for the current versions. Error message, or null. */
-  acceptTerms: () => Promise<string | null>;
+  /** Write an acceptance row for the current versions, with the 18+ attestation when the gate collected it. Error message, or null. */
+  acceptTerms: (opts?: { ageConfirmed?: boolean }) => Promise<string | null>;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);

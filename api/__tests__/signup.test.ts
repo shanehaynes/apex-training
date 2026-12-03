@@ -53,6 +53,15 @@ function makeAdmin(state: State) {
             error: null,
           };
         },
+        // google-passkey-signin M3: a new address is created, stamped, before
+        // its invite, so the create is where its stamp is recorded (and where
+        // a stamp failure surfaces). A pending address is still stamped by
+        // updateUserById below.
+        createUser: async (attrs: { app_metadata: Record<string, unknown> }) => {
+          if (state.stampError) return { data: { user: null }, error: state.stampError };
+          state.stamps.push(['user-1', { app_metadata: attrs.app_metadata }]);
+          return { data: { user: { id: 'user-1' } }, error: null };
+        },
         updateUserById: async (id: string, attrs: Record<string, unknown>) => {
           state.stamps.push([id, attrs]);
           return { data: null, error: state.stampError ?? null };

@@ -50,6 +50,17 @@ function makeAdmin(state: AdminState) {
       builder.delete = () => { state.deleteCalled = true; return builder; };
       return builder;
     },
+    // google-passkey-signin M3: POST reads the account to decide whether it
+    // owes the 18+ attestation. An invited email account does not; the cases
+    // that do are in terms-acceptance-age.test.ts.
+    auth: {
+      admin: {
+        getUserById: async (id: string) => ({
+          data: { user: { id, invited_at: '2026-08-01T00:00:00Z', app_metadata: { provider: 'email' }, identities: [{ provider: 'email' }] } },
+          error: null,
+        }),
+      },
+    },
   } as unknown as NonNullable<ReturnType<typeof getSupabaseAdmin>>;
 }
 

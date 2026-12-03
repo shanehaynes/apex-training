@@ -4,8 +4,9 @@ import { describe, it, expect } from 'vitest';
 // R2: the new sign-in controls use the existing palette and tokens only. The
 // stylesheet is read as text: every colour must come from a var(--…) token,
 // and the passkey button must carry the card's own surface, border, radius,
-// height and face. (M3's Google "G" will be the one hex exception, inside its
-// SVG, not in this file.)
+// height and face. M3's Google "G" is the one hex exception: it lives inside
+// its SVG in ProviderButtons.tsx, never in this file, and the last block below
+// pins that it is exactly Google's four colours and nowhere else.
 
 const css = readFileSync(new URL('../../../styles/auth-providers.css', import.meta.url), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '');
@@ -51,5 +52,26 @@ describe('auth-providers.css', () => {
       height: '40px',
       'font-family': 'var(--font-display)',
     });
+  });
+});
+
+describe('ProviderButtons.tsx — the Google mark is the only literal colour (R2)', () => {
+  const tsx = readFileSync(new URL('../../../components/auth/ProviderButtons.tsx', import.meta.url), 'utf8');
+  const mark = tsx.match(/function GoogleMark\(\)[\s\S]*?<svg[\s\S]*?<\/svg>/)?.[0] ?? '';
+
+  it('keeps Google\'s four colours, unmodified, inside the mark\'s SVG', () => {
+    expect(mark).not.toBe('');
+    const hexes = [...mark.matchAll(/#[0-9a-f]{3,8}\b/gi)].map(m => m[0].toUpperCase()).sort();
+    expect(hexes).toEqual(['#34A853', '#4285F4', '#EA4335', '#FBBC05']);
+  });
+
+  it('has no literal colour outside it', () => {
+    const rest = tsx.replace(mark, '');
+    expect(rest).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+    expect(rest).not.toMatch(/\b(rgba?|hsla?|oklch)\(/i);
+  });
+
+  it('labels the button as Google\'s rules ask, on the shared secondary surface', () => {
+    expect(tsx).toMatch(/className="auth-provider"[\s\S]{0,200}data-testid="signin-google"[\s\S]{0,80}<GoogleMark \/>\s*Continue with Google/);
   });
 });
