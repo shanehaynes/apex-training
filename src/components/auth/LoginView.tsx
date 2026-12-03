@@ -32,7 +32,7 @@ import { turnstileSiteKey } from '../../lib/auth/turnstile';
 // "accounts are created by invitation" — the exact loop an expired invite
 // puts someone in.
 //
-// Sign-in options other than email (a passkey today) sit below the form, in
+// Sign-in options other than email (a passkey, Google) sit below the form, in
 // ProviderButtons, and only appear once GoTrue reports them switched on. They
 // are a shortcut beside the form, never in place of it: the form above is
 // still what every account can use.

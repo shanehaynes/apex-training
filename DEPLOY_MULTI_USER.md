@@ -156,6 +156,77 @@ Unset both variables to close it again; the tab goes back to saying
 "invite only". The iOS app stays sign-in only until it gets its own
 create-account screen.
 
+## 7. Google sign-in and passkeys (web; passkeys on iOS too)
+
+[docs/specs/google-passkey-signin](docs/specs/google-passkey-signin/plan.md).
+Both buttons read GoTrue's public settings, so the code ships with nothing
+visible; each dashboard switch below is the go-live. Google may create
+accounts, so GoTrue's sign-up has to come **on** for it, and a Before User
+Created hook (`phase61_signup_hook.sql`) then refuses every other way GoTrue
+could create one: public `/signup`, `/otp` for a new address, `/invite`.
+`/api/signup` keeps working because it creates users with the admin API,
+which the hook does not see. A Google-born account is asked to confirm it is
+18+ at the terms gate.
+
+In this order (reversed, there is a window where `/signup` is open):
+
+1. **Passkeys** (before the iOS resubmission build is archived). A privacy
+   version that covers passkeys must be live first. Authentication →
+   Passkeys: enable; RP display name `Apex`; RP ID `apex-training.app`
+   (it can never change once anyone enrolls); origin `https://apex-training.app`.
+   Confirm `GET https://<ref>.supabase.co/auth/v1/settings` shows
+   `"passkeys_enabled": true`.
+2. **Google**:
+   1. Publish the privacy text that covers Google sign-in (draft in the plan's Rollout).
+   2. Merge the M3 PR and wait for the deploy.
+   3. Apply `phase61_signup_hook.sql` (`node scripts/prod-schema-check.mjs` before and after).
+   4. Authentication → Auth Hooks → Before User Created → Postgres function
+      `public.hook_before_user_created`.
+   5. From a shell, a public `signUp` for a throwaway address (with a
+      password: GoTrue checks the password before it runs the hook) gets
+      403 `Accounts are created at apex-training.app.`
+   6. Turn **on** "Allow new users to sign up". Until
+      `scripts/auth-redirect-check.sh` check 4 learns to prove the hook
+      instead (open in the M3 PR), this turns the nightly check red.
+   7. Google Cloud → OAuth client, type Web: origin `https://apex-training.app`,
+      redirect `https://<ref>.supabase.co/auth/v1/callback`.
+   8. Enable the Google provider in Supabase with that client.
+   9. One real sign-up with a fresh Google account: the terms gate shows the
+      18+ box, and `raw_app_meta_data.age_confirmed_at` is set after it.
+
+Known and accepted: with sign-ups on, GoTrue's public `/signup` for an
+address that already has a pending `/api/signup` invite mails it a
+confirmation and rotates its link (no user is created, so the hook cannot
+see it; `/resend` already allows the same). And the dashboard's **Invite
+user** goes through `/invite`, which the hook refuses: invite from
+apex-training.app's Create account form instead, or "Add user" followed by
+"Send invite".
+
+The 18+ rule is "no `age_confirmed_at`, no `invited_at`, and a Google
+identity". An account made with "Add user" and never invited is not asked.
+
+### Local
+
+`supabase/config.toml` turns the hook on (sign-ups were already on locally) and passkeys on for
+`http://localhost:5173` (RP ID `localhost`), and leaves Google off. Restart the
+stack after pulling it (`supabase stop && supabase start`, under
+`scripts/with-stack-lock.sh`), then `npm run db:reset-local`.
+
+- **Create account** goes through `/api/signup`, as in production: with the
+  hook on, the form's fallback to GoTrue's `/signup` is refused (and says
+  "Accounts are created by invitation"). Put Cloudflare's always-pass test
+  pair in `.env.local`, `VITE_TURNSTILE_SITE_KEY=1x00000000000000000000AA` and
+  `TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA`, and run the
+  functions with `vercel dev` (plain `vite` does not serve `/api`). The invite
+  mail needs `RESEND_API_KEY`; without it the account is created and stamped,
+  and the request answers "We could not send the email".
+- **Google** locally: set `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID` and
+  `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET` (a Web client whose redirect URI is
+  `http://127.0.0.1:54321/auth/v1/callback`), flip `enabled` under
+  `[auth.external.google]` in an uncommitted edit, and restart the stack.
+  `enabled` cannot read `env()` itself: the CLI refuses the whole file when
+  that variable is unset.
+
 ## Phase 11 — Per-user Anthropic API keys
 
 The coach chat and post-workout summaries now run on each user's own
