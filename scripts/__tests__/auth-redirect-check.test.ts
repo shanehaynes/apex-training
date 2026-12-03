@@ -176,6 +176,20 @@ describe('auth-redirect-check.sh — sign-up is disabled (#210)', { timeout: SCR
     expect(res.stderr).toContain('mailer_autoconfirm is true, pinned at false');
   });
 
+  // A passkey cannot create an account, so its switch is reported, not pinned:
+  // turning it on (google-passkey-signin, Rollout 1) must leave the nightly green.
+  it('passes with passkeys_enabled either way, and prints which', async () => {
+    for (const value of [false, true]) {
+      const { prod, supabase } = await stubProject({ settings: { ...SETTINGS_OK, passkeys_enabled: value } });
+      const res = await run({ APEX_PROD_URL: prod, APEX_SUPABASE_URL: supabase, APEX_SUPABASE_ANON_KEY: 'anon-test-key' });
+
+      expect(res.status, `passkeys_enabled ${value}`).toBe(0);
+      expect(res.stdout).toContain(`· passkeys_enabled is ${value} (information`);
+      expect(res.stderr).not.toContain('passkeys_enabled');
+      expect(res.stdout).toContain('sign-up is closed');
+    }
+  });
+
   it('fails when a second auth provider — or anonymous sign-in — is enabled', async () => {
     const withGoogle = await stubProject({
       settings: { ...SETTINGS_OK, external: { ...SETTINGS_OK.external, google: true } },
