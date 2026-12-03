@@ -71,8 +71,8 @@ password stay, and nothing new is required to log a first workout.
   - It never appears off an Apple OS.
 - **R6** The account data export (`GET /api/account`) lists the athlete's
   passkeys (id, name, created, last used) without key material.
-  - The service-role client opts into the experimental passkey API, so the
-    list is real, not a silent empty array.
+  - The service-role client's passkey list is real, not a silent empty
+    array, and a test proves it reaches GoTrue's passkey endpoint.
   - If the list cannot be read, the export says so (`passkeys: null` plus
     `passkeysUnavailable: true`) rather than claiming there are none.
   - Deleting the account removes the athlete's passkey rows.

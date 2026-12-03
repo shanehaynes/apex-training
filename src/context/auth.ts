@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js';
 import type { AvatarKey, ProfileRow } from '../lib/db/types';
 import type { AcceptanceStatus } from '../lib/api';
 import type { AuthLinkError } from '../lib/auth/linkError';
+import type { AuthSettings } from '../lib/auth/settings';
 import type { TipId } from '../lib/onboarding/tips/index';
 import type { SetupSkipId } from '../lib/onboarding/progress';
 import type { ChecklistId } from '../lib/onboarding/content';
@@ -33,6 +34,25 @@ export type SignUpResult =
   | { error: string }
   | { error: null; pendingConfirmation: boolean };
 
+/** One of the athlete's passkeys, as GoTrue lists it (no key material). */
+export interface Passkey {
+  id: string;
+  /** GoTrue's friendly_name; it may be blank, which the UI shows as "Passkey". */
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/** The signed-in athlete's passkeys (Profile → Passkeys). Each answers a
+ *  sentence on failure and null on success; `add` also answers null when the
+ *  athlete cancelled the browser's sheet. */
+export interface PasskeyActions {
+  list: () => Promise<{ passkeys: Passkey[]; error: null } | { passkeys: null; error: string }>;
+  add: () => Promise<string | null>;
+  rename: (id: string, name: string) => Promise<string | null>;
+  remove: (id: string) => Promise<string | null>;
+}
+
 export interface AuthContextValue {
   status: AuthStatus;
   session: Session | null;
@@ -51,6 +71,13 @@ export interface AuthContextValue {
   /** Error carried by an expired/used invite or recovery link, for LoginView. */
   linkError: AuthLinkError | null;
   signIn: (email: string, password: string) => Promise<string | null>;
+  /** GoTrue's public switches, read once per load; all off until (or unless) the read succeeds. */
+  authSettings: AuthSettings;
+  /** R3: an Apple OS, a browser with WebAuthn, and passkeys switched on. */
+  passkeysOffered: boolean;
+  /** The system passkey sheet, then a session. Null on success and on a cancel (R4); else a sentence. */
+  signInWithPasskey: () => Promise<string | null>;
+  passkeys: PasskeyActions;
   /** `captchaToken` is the Turnstile token; with one, sign-up goes through /api/signup, `password` is ignored and `ageConfirmed` is the 18+ attestation. */
   signUp: (email: string, password: string, captchaToken?: string, ageConfirmed?: boolean) => Promise<SignUpResult>;
   signOut: () => Promise<void>;
