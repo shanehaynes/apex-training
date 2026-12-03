@@ -119,15 +119,15 @@ Delivers: R1, R2, R3, R4, R5, R6, R7, R20
 
 ### M2 — Passkeys on iOS, and the resubmission docs
 Delivers: R8, R9, R10, R11, R12, R13
-- [ ] An `ApexCore` `AuthSettings` decodes `passkeys_enabled` and `external.google`, tested for present, absent and malformed input. The app reads it at sign-in, and a failed read leaves passkeys off.
-- [ ] `AuthService` gains `signInWithPasskey(anchor:)`, `registerPasskey(anchor:)`, `listPasskeys()`, `renamePasskey(id:name:)` and `deletePasskey(id:)`.
+- [x] An `ApexCore` `AuthSettings` decodes `passkeys_enabled` and `external.google`, tested for present, absent and malformed input. The app reads it at sign-in, and a failed read leaves passkeys off.
+- [x] `AuthService` gains `signInWithPasskey(anchor:)`, `registerPasskey(anchor:)`, `listPasskeys()`, `renamePasskey(id:name:)` and `deletePasskey(id:)`.
   - The experimental SPI import stays in `ApexAuth`.
   - Outcomes map through a pure function (canceled → silent, other → sentence), with unit tests.
-- [ ] `SignInView` takes an optional `PasskeyOptions`. When it is set, it shows `signin.passkey` under the submit. When it is nil, the screen and the existing `testSignInScreen` snapshot are unchanged. A new snapshot shows the option.
-- [ ] The Passkeys screen (list, Add, Rename, Remove with confirmation) opens from You → Account and uses `ApexUI` tokens only.
-- [ ] The terms screen shows R12's sentence on `age-confirmation-required`, with a unit test on the mapping.
-- [ ] Mock mode: `-apexMockPasskeys` turns on the option and an in-memory list. `SmokeUITests` gains `testPasskeySignInSignsIn` and `testPasskeysListAddsAndRemoves`, run on one simulator.
-- [ ] `docs/ios/app-store.md`: the §2 4.8 line gives its reason, and §7 gains the passkey review-note sentence, a recording step and the new build in "The resubmission, in order". `docs/ios/backend-changes.md` notes the settings read.
+- [x] `SignInView` takes an optional `PasskeyOptions`. When it is set, it shows `signin.passkey` under the submit. When it is nil, the screen and the existing `testSignInScreen` snapshot are unchanged. A new snapshot shows the option.
+- [x] The Passkeys screen (list, Add, Rename, Remove with confirmation) opens from You → Account and uses `ApexUI` tokens only.
+- [x] The terms screen shows R12's sentence on `age-confirmation-required`, with a unit test on the mapping.
+- [x] Mock mode: `-apexMockPasskeys` turns on the option and an in-memory list. `SmokeUITests` gains `testPasskeySignInSignsIn` and `testPasskeysListAddsAndRemoves`, run on one simulator.
+- [x] `docs/ios/app-store.md`: the §2 4.8 line gives its reason, and §7 gains the passkey review-note sentence, a recording step and the new build in "The resubmission, in order". `docs/ios/backend-changes.md` notes the settings read.
 - [ ] The `reviewer` agent finds no Article V surface in the diff.
 
 ### M3 — Google on the web, and the account-creation guard
@@ -209,6 +209,12 @@ your device or password manager."*
 - 2026-12-02 · The nightly stops pinning `passkeys_enabled`: a passkey cannot create an account, so the toggle is not a door, and Shane's step 1 must not turn the nightly red. Check 4 becomes the production monitor that the hook is still on, because `/auth/v1/settings` does not expose hooks.
 - 2026-12-02 · No re-authentication before adding a passkey. GoTrue does not require it, and a stolen session can already change the password. Left as a follow-up.
 - 2026-12-02 · The Google button follows Google's branding rules (the unmodified "G" and "Continue with Google") on Apex's secondary-button surface. This is the one colour that is not from Apex's palette.
+- 2026-12-02 · M2: the passkey button sits under "Forgot password?", which belongs to the password form, behind the "or" divider; the Passkeys row in You → Account shows on the same rule as the sign-in option (settings report passkeys on), and the app re-reads the settings after every sign-in because a restored session never shows sign-in.
+- 2026-12-02 · M2: the pure mappings live in ApexCore beside `AuthSettings` (`Passkeys.swift`: `Passkey`, `PasskeyFailure.from(errorCode:)`, `PasskeyOutcome.message`; `TermsAcceptanceRefusal.swift`), so a Linux session proves them. The classifier from `ASAuthorizationError`, `URLError` and the SDK's `AuthError` to `PasskeyFailure` needs Apple and SDK types, so it is `AuthService.passkeyFailure` in ApexAuth, tested in ApexTests.
+- 2026-12-02 · M2: R12's sentence is chosen in `AppModel.acceptUpdatedTerms`, where the POST's error already becomes the screen's text; `TermsUpdateView` is unchanged.
+- 2026-12-02 · M2: the You entry also needed `YouServices.swift` (a `passkeys: PasskeysModel?` field and `YouRoute.passkeys`), because the route enum and the services struct live there. No other behaviour in that file changed.
+- 2026-12-02 · M2: the new snapshots are a new file, `ApexTests/PasskeySnapshotTests.swift`, so no existing test file changed; `testSignInScreen`'s reference is untouched and still passes.
+- 2026-12-02 · M2: app-store.md's new resubmission step is numbered 4a, so the existing "step 5", "step 6" references stay true.
 
 ## Session log
 - 2026-12-02 · Spec written, then revised for the reviewer's 14 findings. Also read GoTrue `signup.go`, `magic_link.go` and `resend.go` (the pending-address exposure, Rollout 3).
