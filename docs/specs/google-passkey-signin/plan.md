@@ -214,6 +214,10 @@ your device or password manager."*
 - 2026-12-02 · M1: an aborted ceremony (`ERROR_CEREMONY_ABORTED`, a second tap) is silent like `NotAllowedError`; the sentences live in a new pure `src/lib/auth/passkeyErrors.ts` so they are unit-tested apart from React.
 - 2026-12-02 · M1: GoTrue's switches reach components through `AuthContext.authSettings` / `passkeysOffered` rather than a hook in `src/lib/` (which holds no React).
 - 2026-12-02 · M1: "shots in both projects" taken inside the mock spec at the phone (375×812) and desktop viewports (`e2e/screenshots/auth-card-providers-{phone,desktop}.png`, plus `profile-passkeys*.png`): the `shots-*` projects only run help-page generators, and this feature adds no help page.
+- 2026-12-02 · M1 review: R6's first bullet now says what was built and proven (the service-role list is real, by test) instead of "opts into the experimental passkey API", which supabase-js 2.119 ignores.
+- 2026-12-02 · M1 review: the Passkeys hint names "version 1.1 or later" so it is true whenever the section shows. Caveat: the TestFlight 1.1.0 builds before M2 (604, 659) lack passkeys; they reach invited testers only, and the App Store's first public build is the M2 1.1.0 resubmission.
+- 2026-12-02 · M1 review: a remove GoTrue answers 404 (or `not_found`) counts as done, since the passkey is gone either way; any other failure reloads the list and says removal is unconfirmed, because a lost answer may have removed it.
+- 2026-12-02 · M1 review: the absence e2e tests wait on a positive signal, `authSettingsLoaded` plus `authSettings` on the dev bridge's `auth` state (`AuthContext`, compiled out of production), instead of two animation frames after the routed answer. Create account keeps its in-test control (the button is visible first).
 - 2026-12-02 · M1: the R6 stack-locked proof is `api/__tests__/integration/account-passkeys.integration.test.ts`; the local stack's `auth.webauthn_credentials.user_id` carries `ON DELETE CASCADE` to `auth.users`, so `DELETE /api/account` needs no sweep of its own.
 
 ## Session log

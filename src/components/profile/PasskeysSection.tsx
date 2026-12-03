@@ -73,8 +73,12 @@ export default function PasskeysSection() {
     setBusy(true);
     setError(null);
     const err = await actions.remove(passkey.id);
-    if (err) setError(err);
-    else {
+    if (err) {
+      // The client cannot tell whether it went, so show the server's list.
+      const current = await actions.list();
+      if (current.error === null) setList(current.passkeys);
+      setError(err);
+    } else {
       setList(prev => prev && prev.filter(p => p.id !== passkey.id));
       setRemoving(null);
       notify('Passkey removed');
@@ -90,7 +94,8 @@ export default function PasskeysSection() {
     <ProfileDisclosure title="Passkeys" status={status}>
       <p className="profile-hint">
         Sign in with Face ID or Touch ID instead of a password. A passkey saved
-        to iCloud Keychain also signs you in to the Apex iPhone app.
+        to iCloud Keychain also signs you in to the Apex iPhone app (version 1.1
+        or later).
       </p>
 
       {list && list.length > 0 && (

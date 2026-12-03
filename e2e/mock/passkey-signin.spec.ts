@@ -1,6 +1,6 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import type { Page, Route } from '@playwright/test';
-import { test, expect, shot, supabaseRef } from '../lib/fixtures';
+import { test, expect, shot, supabaseRef, apexState } from '../lib/fixtures';
 // @ts-expect-error plain-JS module shared with scripts/drive.mjs
 import { fabricatedSession } from '../lib/session.mjs';
 
@@ -47,23 +47,25 @@ const settings = (passkeys: boolean) => ({
 
 const b64url = (buf: Buffer) => buf.toString('base64url');
 
-/** Route /auth/v1/settings. `answered` resolves once the app has its answer
- *  (wrapped: an async function returning a bare promise would adopt it). */
-async function routeSettings(page: Page, passkeys: boolean): Promise<{ answered: Promise<void> }> {
-  let answered!: () => void;
-  const done = new Promise<void>(resolve => { answered = resolve; });
+async function routeSettings(page: Page, passkeys: boolean) {
   await page.route('**/auth/v1/settings', async route => {
     if (route.request().method() === 'OPTIONS') return route.fallback();
     await reply(route, 200, settings(passkeys));
-    answered();
   });
-  return { answered: done };
 }
 
-/** The settings answer, then two frames for React to render what it says. */
-async function settled(page: Page, answered: Promise<void>) {
-  await answered;
-  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+/**
+ * The positive signal every absence assertion waits for: the app has applied
+ * GoTrue's answer, read off the dev bridge (src/dev/agentBridge.ts). The
+ * bridge re-registers after React commits, so once it reports the answer the
+ * screen already shows what that answer allows; an absent button then means
+ * the gate hid it, not that the answer has not arrived.
+ */
+async function settingsApplied(page: Page, passkeys: boolean) {
+  await expect.poll(async () => {
+    const auth = await apexState<{ authSettingsLoaded?: boolean; authSettings?: { passkeys: boolean } }>(page, 'auth');
+    return auth?.authSettingsLoaded === true ? auth.authSettings?.passkeys : 'not yet';
+  }, { timeout: 20000 }).toBe(passkeys);
 }
 
 /** A platform authenticator, optionally already holding a passkey for localhost. */
@@ -123,10 +125,10 @@ test.describe('sign in with a passkey', () => {
   });
 
   test('shows on a Mac, below the email form, and never on Create account', async ({ page }) => {
-    const { answered } = await routeSettings(page, true);
+    await routeSettings(page, true);
     await page.goto('/');
     await expect(page.locator('.auth-card')).toBeVisible({ timeout: 20000 });
-    await settled(page, answered);
+    await settingsApplied(page, true);
 
     await expect(passkeyButton(page)).toBeVisible();
     await expect(passkeyButton(page)).toHaveText('Sign in with a passkey');
@@ -147,20 +149,20 @@ test.describe('sign in with a passkey', () => {
   });
 
   test('is absent when GoTrue says passkeys are off', async ({ page }) => {
-    const { answered } = await routeSettings(page, false);
+    await routeSettings(page, false);
     await page.goto('/');
     await expect(page.locator('.auth-card')).toBeVisible({ timeout: 20000 });
-    await settled(page, answered);
+    await settingsApplied(page, false);
     await expect(passkeyButton(page)).toHaveCount(0);
     await expect(page.locator('.auth-divider')).toHaveCount(0);
   });
 
   test('is absent in a browser without WebAuthn', async ({ page }) => {
     await page.addInitScript(() => { delete (window as { PublicKeyCredential?: unknown }).PublicKeyCredential; });
-    const { answered } = await routeSettings(page, true);
+    await routeSettings(page, true);
     await page.goto('/');
     await expect(page.locator('.auth-card')).toBeVisible({ timeout: 20000 });
-    await settled(page, answered);
+    await settingsApplied(page, true);
     await expect(passkeyButton(page)).toHaveCount(0);
   });
 
@@ -221,18 +223,24 @@ test.describe('sign in with a passkey — off an Apple OS', () => {
 
   test('is absent on Windows, with passkeys on', async ({ page }) => {
     test.skip(!supabaseRef(), 'offline mode has no auth gate');
-    const { answered } = await routeSettings(page, true);
+    await routeSettings(page, true);
     await page.goto('/');
     await expect(page.locator('.auth-card')).toBeVisible({ timeout: 20000 });
-    await settled(page, answered);
+    await settingsApplied(page, true);
     await expect(passkeyButton(page)).toHaveCount(0);
   });
 });
 
 interface StoredPasskey { id: string; friendly_name: string; created_at: string; last_used_at?: string }
 
+/** What the routed DELETE does besides the server's own behaviour. */
+interface DeleteFaults {
+  /** Remove it, then answer with this status instead: the answer is lost. */
+  lostAnswer?: number;
+}
+
 /** GoTrue's management endpoints over an in-memory list, as the server behaves. */
-async function routePasskeys(page: Page, initial: StoredPasskey[]) {
+async function routePasskeys(page: Page, initial: StoredPasskey[], faults: DeleteFaults = {}) {
   const store = [...initial];
   await page.route(/\/auth\/v1\/passkeys(\/|$)/, async route => {
     const req = route.request();
@@ -270,6 +278,7 @@ async function routePasskeys(page: Page, initial: StoredPasskey[]) {
     }
     if (req.method() === 'DELETE') {
       store.splice(at, 1);
+      if (faults.lostAnswer) return reply(route, faults.lostAnswer, { code: faults.lostAnswer, error_code: 'unexpected_failure', msg: 'Lost' });
       return reply(route, 204);
     }
     return route.fallback();
@@ -296,7 +305,7 @@ test.describe('Profile → Passkeys', () => {
     const fold = page.locator('.profile-fold', { hasText: 'Passkeys' });
     await expect(fold.locator('.profile-fold__status')).toHaveText('2 passkeys');
     await fold.locator('.profile-fold__toggle').click();
-    await expect(fold.locator('.profile-hint').first()).toHaveText(/also signs you in to the Apex iPhone app/);
+    await expect(fold.locator('.profile-hint').first()).toHaveText(/also signs you in to the Apex iPhone app \(version 1\.1\s+or later\)\./);
     const rows = fold.getByTestId('passkey-row');
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText('iCloud Keychain');
@@ -336,16 +345,72 @@ test.describe('Profile → Passkeys', () => {
   });
 });
 
+test.describe('Profile → Passkeys — a remove that does not answer cleanly', () => {
+  test.use({ userAgent: MAC_CHROME });
+
+  const twoPasskeys = (): StoredPasskey[] => [
+    { id: 'pk-phone', friendly_name: 'iCloud Keychain', created_at: '2026-08-01T09:00:00Z' },
+    { id: 'pk-yubikey', friendly_name: 'YubiKey', created_at: '2026-08-15T09:00:00Z' },
+  ];
+
+  async function openSection(page: Page) {
+    await page.goto('/');
+    await page.locator('.top-nav__avatar').click();
+    await expect(page.locator('.profile-view')).toBeVisible();
+    const fold = page.locator('.profile-fold', { hasText: 'Passkeys' });
+    await expect(fold.locator('.profile-fold__status')).toHaveText('2 passkeys');
+    await fold.locator('.profile-fold__toggle').click();
+    await expect(fold.getByTestId('passkey-row')).toHaveCount(2);
+    return fold;
+  }
+
+  test('one already removed elsewhere (GoTrue 404) just leaves the list', async ({ page }) => {
+    test.skip(!supabaseRef(), 'offline mode has no profile');
+    const store = await routePasskeys(page, twoPasskeys());
+    await routeSettings(page, true);
+    const fold = await openSection(page);
+
+    // Another device removes it while this page still lists it.
+    store.splice(store.findIndex(p => p.id === 'pk-phone'), 1);
+    await fold.getByRole('button', { name: 'Remove iCloud Keychain' }).click();
+    await fold.getByRole('group', { name: 'Remove iCloud Keychain?' }).getByRole('button', { name: 'Remove passkey' }).click();
+
+    await expect(fold.getByTestId('passkey-row')).toHaveCount(1);
+    await expect(fold.getByTestId('passkey-list')).not.toContainText('iCloud Keychain');
+    await expect(fold.getByTestId('passkeys-error')).toHaveCount(0);
+    await expect(fold).not.toContainText('Nothing was removed');
+  });
+
+  test('a failed answer reloads the list and claims only what it knows', async ({ page }) => {
+    test.skip(!supabaseRef(), 'offline mode has no profile');
+    // GoTrue removed it, but the answer that says so is a 500.
+    const store = await routePasskeys(page, twoPasskeys(), { lostAnswer: 500 });
+    await routeSettings(page, true);
+    const fold = await openSection(page);
+
+    await fold.getByRole('button', { name: 'Remove iCloud Keychain' }).click();
+    await fold.getByRole('group', { name: 'Remove iCloud Keychain?' }).getByRole('button', { name: 'Remove passkey' }).click();
+
+    await expect(fold.getByTestId('passkeys-error'))
+      .toHaveText('Could not confirm the passkey was removed. If it is still listed, try again.');
+    // The reloaded list shows what the server holds.
+    await expect(fold.getByTestId('passkey-row')).toHaveCount(1);
+    await expect(fold.getByTestId('passkey-list')).not.toContainText('iCloud Keychain');
+    await expect(fold).not.toContainText('Nothing was removed');
+    expect(store.map(p => p.id)).toEqual(['pk-yubikey']);
+  });
+});
+
 test.describe('Profile → Passkeys — off an Apple OS', () => {
   test.use({ userAgent: WINDOWS_CHROME });
 
   test('is absent on Windows, with passkeys on', async ({ page }) => {
     test.skip(!supabaseRef(), 'offline mode has no profile');
-    const { answered } = await routeSettings(page, true);
+    await routeSettings(page, true);
     await page.goto('/');
     await page.locator('.top-nav__avatar').click();
     await expect(page.locator('.profile-view')).toBeVisible();
-    await settled(page, answered);
+    await settingsApplied(page, true);
     await expect(page.locator('.profile-fold', { hasText: 'Passkeys' })).toHaveCount(0);
     // The section it would sit beside is there.
     await expect(page.locator('.profile-fold', { hasText: 'Change password' })).toBeVisible();
