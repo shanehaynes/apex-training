@@ -332,8 +332,14 @@ signup_disabled_check() {
 mailer_autoconfirm|false|invited addresses would be confirmed without the email round-trip
 phone_autoconfirm|false|phone sign-up is not used at all
 saml_enabled|false|no SSO tenant is configured, and an enabled one is another way in
-passkeys_enabled|false|not part of the shipped sign-in flow
 PINS
+
+  # 4c'. Printed, not pinned. A passkey signs in to an account that already
+  #      exists and cannot create one, so its toggle is not a sign-up door,
+  #      and switching it on (docs/specs/google-passkey-signin, Rollout 1)
+  #      must not turn this check red.
+  got=$(printf '%s' "$settings" | json_at passkeys_enabled)
+  echo "   · passkeys_enabled is ${got:-unreadable} (information: a passkey cannot create an account)"
 
   # 4d. Every enabled provider is a door, and `anonymous_users` is a sign-*up*
   #     door that ignores disable_signup entirely. Exactly one is expected.

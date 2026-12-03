@@ -100,22 +100,22 @@ after M1 merges, since both edit `LoginView.tsx` and `AuthContext.tsx`.
 
 ### M1 — Passkeys on the web
 Delivers: R1, R2, R3, R4, R5, R6, R7, R20
-- [ ] `src/lib/auth/settings.ts` does one cached read of `/auth/v1/settings` and returns `{ google, passkeys, signupOpen }`. Any failure returns all false. Unit-tested for on, off, a non-200 response and a thrown fetch.
-- [ ] `src/lib/auth/appleDevice.ts` exports `isAppleOs(userAgent)`, with a table test: iPhone Safari, iPad desktop UA, macOS Chrome, macOS Firefox, Windows Chrome, Android Chrome, empty.
-- [ ] Both Supabase clients (browser and service-role) opt into experimental passkeys, and each has a unit test that asserts the option.
-- [ ] `AuthContext` gains `signInWithPasskey()` (`NotAllowedError` gives null, other errors give a sentence) and a `passkeys` list/add/rename/remove.
-- [ ] `ProviderButtons` renders the "or" divider and the passkey button under the email form, in Sign in mode only, on R3's rule. Its styles live in `auth-providers.css`.
-- [ ] `PasskeysSection` is a `ProfileDisclosure` titled "Passkeys" in You → Account, shown on the Apple-OS + enabled rule. It carries R5's hint, and Remove confirms with the passkey's name.
-- [ ] `GET /api/account` includes `passkeys: [{id, friendly_name, created_at, last_used_at}]` from the admin passkey list. If the list can't be read, it returns `passkeys: null, passkeysUnavailable: true` and still a 200. `DELETE /api/account` leaves no passkey rows, proven against the local stack's `auth.webauthn_credentials`, or by the cascade's catalog entry if the table carries one.
-- [ ] `auth-redirect-check.sh` prints `passkeys_enabled` as information instead of pinning it. Its test covers both values passing.
-- [ ] `e2e/mock/passkey-signin.spec.ts` covers:
+- [x] `src/lib/auth/settings.ts` does one cached read of `/auth/v1/settings` and returns `{ google, passkeys, signupOpen }`. Any failure returns all false. Unit-tested for on, off, a non-200 response and a thrown fetch.
+- [x] `src/lib/auth/appleDevice.ts` exports `isAppleOs(userAgent)`, with a table test: iPhone Safari, iPad desktop UA, macOS Chrome, macOS Firefox, Windows Chrome, Android Chrome, empty.
+- [x] Both Supabase clients (browser and service-role) opt into experimental passkeys, and each has a unit test that asserts the option. *(As built: supabase-js 2.119 ignores the flag and enables passkeys by default, so no option is set; each client's test pins the live passkey calls instead — see Decisions.)*
+- [x] `AuthContext` gains `signInWithPasskey()` (`NotAllowedError` gives null, other errors give a sentence) and a `passkeys` list/add/rename/remove.
+- [x] `ProviderButtons` renders the "or" divider and the passkey button under the email form, in Sign in mode only, on R3's rule. Its styles live in `auth-providers.css`.
+- [x] `PasskeysSection` is a `ProfileDisclosure` titled "Passkeys" in You → Account, shown on the Apple-OS + enabled rule. It carries R5's hint, and Remove confirms with the passkey's name.
+- [x] `GET /api/account` includes `passkeys: [{id, friendly_name, created_at, last_used_at}]` from the admin passkey list. If the list can't be read, it returns `passkeys: null, passkeysUnavailable: true` and still a 200. `DELETE /api/account` leaves no passkey rows, proven against the local stack's `auth.webauthn_credentials`, or by the cascade's catalog entry if the table carries one.
+- [x] `auth-redirect-check.sh` prints `passkeys_enabled` as information instead of pinning it. Its test covers both values passing.
+- [x] `e2e/mock/passkey-signin.spec.ts` covers:
   - the button visible on a macOS Chrome UA, absent on Windows, absent in Create account mode, and absent when the settings say off
   - a mocked options → verify round trip signing in
   - `NotAllowedError` showing no error, and a verify 400 showing the sentence
   - the Profile section listing, adding, renaming and removing against routed endpoints
 
   Shots in both projects. `npm run agent:check` is green.
-- [ ] The `reviewer` agent finds no Article V surface in the diff.
+- [x] The `reviewer` agent finds no Article V surface in the diff (R20: PASS, 2026-12-02; the fix commit re-grepped clean).
 
 ### M2 — Passkeys on iOS, and the resubmission docs
 Delivers: R8, R9, R10, R11, R12, R13
@@ -209,6 +209,16 @@ your device or password manager."*
 - 2026-12-02 · The nightly stops pinning `passkeys_enabled`: a passkey cannot create an account, so the toggle is not a door, and Shane's step 1 must not turn the nightly red. Check 4 becomes the production monitor that the hook is still on, because `/auth/v1/settings` does not expose hooks.
 - 2026-12-02 · No re-authentication before adding a passkey. GoTrue does not require it, and a stolen session can already change the password. Left as a follow-up.
 - 2026-12-02 · The Google button follows Google's branding rules (the unmodified "G" and "Continue with Google") on Apex's secondary-button surface. This is the one colour that is not from Apex's palette.
+- 2026-12-02 · M1: supabase-js 2.119's `experimental.passkey` flag is deprecated and ignored ("Passkeys are enabled by default"), so neither client sets it; `api/__tests__/supabaseAdmin-passkeys.test.ts` and `src/lib/__tests__/supabaseClient-passkeys.test.ts` pin the calls reaching GoTrue's endpoints instead, which is what R6's "the list is real" needs. Neither client file changed.
+- 2026-12-02 · M1: the passkey button and divider sit after the whole email form (below "Forgot password?"), not between its submit and that link, so the reset link stays with the password it resets.
+- 2026-12-02 · M1: an aborted ceremony (`ERROR_CEREMONY_ABORTED`, a second tap) is silent like `NotAllowedError`; the sentences live in a new pure `src/lib/auth/passkeyErrors.ts` so they are unit-tested apart from React.
+- 2026-12-02 · M1: GoTrue's switches reach components through `AuthContext.authSettings` / `passkeysOffered` rather than a hook in `src/lib/` (which holds no React).
+- 2026-12-02 · M1: "shots in both projects" taken inside the mock spec at the phone (375×812) and desktop viewports (`e2e/screenshots/auth-card-providers-{phone,desktop}.png`, plus `profile-passkeys*.png`): the `shots-*` projects only run help-page generators, and this feature adds no help page.
+- 2026-12-02 · M1 review: R6's first bullet now says what was built and proven (the service-role list is real, by test) instead of "opts into the experimental passkey API", which supabase-js 2.119 ignores.
+- 2026-12-02 · M1 review: the Passkeys hint names "version 1.1 or later" so it is true whenever the section shows. Caveat: the TestFlight 1.1.0 builds before M2 (604, 659) lack passkeys; they reach invited testers only, and the App Store's first public build is the M2 1.1.0 resubmission.
+- 2026-12-02 · M1 review: a remove GoTrue answers 404 (or `not_found`) counts as done, since the passkey is gone either way; any other failure reloads the list and says removal is unconfirmed, because a lost answer may have removed it.
+- 2026-12-02 · M1 review: the absence e2e tests wait on a positive signal, `authSettingsLoaded` plus `authSettings` on the dev bridge's `auth` state (`AuthContext`, compiled out of production), instead of two animation frames after the routed answer. Create account keeps its in-test control (the button is visible first).
+- 2026-12-02 · M1: the R6 stack-locked proof is `api/__tests__/integration/account-passkeys.integration.test.ts`; the local stack's `auth.webauthn_credentials.user_id` carries `ON DELETE CASCADE` to `auth.users`, so `DELETE /api/account` needs no sweep of its own.
 - 2026-12-02 · M2: the passkey button sits under "Forgot password?", which belongs to the password form, behind the "or" divider; the Passkeys row in You → Account shows on the same rule as the sign-in option (settings report passkeys on), and the app re-reads the settings after every sign-in because a restored session never shows sign-in.
 - 2026-12-02 · M2: the pure mappings live in ApexCore beside `AuthSettings` (`Passkeys.swift`: `Passkey`, `PasskeyFailure.from(errorCode:)`, `PasskeyOutcome.message`; `TermsAcceptanceRefusal.swift`), so a Linux session proves them. The classifier from `ASAuthorizationError`, `URLError` and the SDK's `AuthError` to `PasskeyFailure` needs Apple and SDK types, so it is `AuthService.passkeyFailure` in ApexAuth, tested in ApexTests.
 - 2026-12-02 · M2: R12's sentence is chosen in `AppModel.acceptUpdatedTerms`, where the POST's error already becomes the screen's text; `TermsUpdateView` is unchanged.
