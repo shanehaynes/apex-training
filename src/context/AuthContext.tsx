@@ -10,13 +10,16 @@ import { setupSkipId, type SetupSkipId } from '../lib/onboarding/progress';
 import type { ChecklistId } from '../lib/onboarding/content';
 import { publicOrigin } from '../lib/origin';
 import { parseAuthLinkError } from '../lib/auth/linkError';
+import { loadAuthSettings, NO_PROVIDERS, type AuthSettings } from '../lib/auth/settings';
+import { offersPasskeys } from '../lib/auth/appleDevice';
+import { passkeyAddMessage, passkeySignInMessage, type PasskeyFailure } from '../lib/auth/passkeyErrors';
 import type { AvatarKey, ProfileRow } from '../lib/db/types';
 import { weightContextFromProfile, type WeightUnit } from '../lib/tracking/weight';
 import { registerAgentState } from '../dev/agentBridge';
 import { browserTimezone } from '../lib/clock';
 import {
-  AuthContext, type AnthropicKeyStatus, type AuthContextValue, type AuthStatus, type SignUpResult,
-  type TermsStatus,
+  AuthContext, type AnthropicKeyStatus, type AuthContextValue, type AuthStatus, type Passkey,
+  type PasskeyActions, type SignUpResult, type TermsStatus,
 } from './auth';
 
 // Invite and recovery links land with the session in the URL fragment plus a
@@ -138,6 +141,77 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     return error ? error.message : null;
   }, []);
+
+  // Which extra sign-in options GoTrue has switched on (lib/auth/settings).
+  // Shared by the sign-in card and Profile, and read once per load whoever
+  // mounts first; until it answers, everything extra stays hidden.
+  const [authSettings, setAuthSettings] = useState<AuthSettings>(NO_PROVIDERS);
+  useEffect(() => {
+    if (!supabase) return;
+    let live = true;
+    loadAuthSettings().then(next => { if (live) setAuthSettings(next); });
+    return () => { live = false; };
+  }, []);
+  const passkeysOffered = useMemo(() => offersPasskeys(authSettings.passkeys), [authSettings.passkeys]);
+
+  // A successful verify saves the session and fires SIGNED_IN, so the
+  // listener above takes it from here exactly as for a password: profile,
+  // key status, the terms gate.
+  const signInWithPasskey = useCallback(async (): Promise<string | null> => {
+    if (!supabase) return 'Offline mode — no auth configured';
+    try {
+      const { error } = await supabase.auth.signInWithPasskey();
+      return error ? passkeySignInMessage(error as PasskeyFailure) : null;
+    } catch (err) {
+      // Malformed options from the server make the deserializer throw.
+      return passkeySignInMessage((err ?? {}) as PasskeyFailure);
+    }
+  }, []);
+
+  const passkeys = useMemo<PasskeyActions>(() => ({
+    list: async () => {
+      if (!supabase) return { passkeys: null, error: 'Offline mode — no auth configured' };
+      const failed = { passkeys: null, error: 'Could not load your passkeys. Try again later.' } as const;
+      const { data, error } = await supabase.auth.passkey.list().catch(() => ({ data: null, error: true }));
+      if (error || !Array.isArray(data)) return failed;
+      return {
+        passkeys: data.map((p): Passkey => ({
+          id: p.id,
+          name: p.friendly_name ?? '',
+          createdAt: p.created_at,
+          lastUsedAt: p.last_used_at ?? null,
+        })),
+        error: null,
+      };
+    },
+    add: async () => {
+      if (!supabase) return 'Offline mode — no auth configured';
+      try {
+        const { error } = await supabase.auth.registerPasskey();
+        return error ? passkeyAddMessage(error as PasskeyFailure) : null;
+      } catch (err) {
+        return passkeyAddMessage((err ?? {}) as PasskeyFailure);
+      }
+    },
+    rename: async (id, name) => {
+      if (!supabase) return 'Offline mode — no auth configured';
+      try {
+        const { error } = await supabase.auth.passkey.update({ passkeyId: id, friendlyName: name });
+        return error ? 'Could not rename the passkey. Try again.' : null;
+      } catch {
+        return 'Could not rename the passkey. Try again.';
+      }
+    },
+    remove: async id => {
+      if (!supabase) return 'Offline mode — no auth configured';
+      try {
+        const { error } = await supabase.auth.passkey.delete({ passkeyId: id });
+        return error ? 'Could not remove the passkey. Nothing was removed — try again.' : null;
+      } catch {
+        return 'Could not remove the passkey. Nothing was removed — try again.';
+      }
+    },
+  }), []);
 
   const signUp = useCallback(async (email: string, password: string, captchaToken?: string, ageConfirmed?: boolean): Promise<SignUpResult> => {
     if (!supabase) return { error: 'Offline mode — no auth configured' };
@@ -387,6 +461,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     termsStatus,
     linkError: initialLinkError,
     signIn,
+    authSettings,
+    passkeysOffered,
+    signInWithPasskey,
+    passkeys,
     signUp,
     signOut,
     resetPassword,
@@ -401,7 +479,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     removeAnthropicKey,
     acceptTerms,
   }), [
-    status, session, profile, weightContext, anthropicKey, termsStatus, signIn, signUp, signOut, resetPassword,
+    status, session, profile, weightContext, anthropicKey, termsStatus, signIn, authSettings, passkeysOffered,
+    signInWithPasskey, passkeys, signUp, signOut, resetPassword,
     setNewPassword, updateProfile, dismissOnboarding, tipsSeen, markTipSeen, unskipSetupRow, refreshProfile,
     saveAnthropicKey, removeAnthropicKey, acceptTerms,
   ]);

@@ -14,6 +14,7 @@ import McpTokens from './McpTokens';
 import ConnectorGuide from './ConnectorGuide';
 import CorosConnection from './CorosConnection';
 import AccountData from './AccountData';
+import PasskeysSection from './PasskeysSection';
 import ProfileDisclosure from './ProfileDisclosure';
 import NotebookButton from './NotebookButton';
 import RpeTrackingToggle from './RpeTrackingToggle';
@@ -398,6 +399,8 @@ export default function ProfileView() {
               <button type="submit" className="auth-submit">Update password</button>
             </form>
           </ProfileDisclosure>
+
+          <PasskeysSection />
         </div>
 
         <div className="profile-group">

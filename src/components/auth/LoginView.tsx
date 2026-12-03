@@ -3,6 +3,7 @@ import { useAuth } from '../../context/auth';
 import AcceptanceCheckbox from '../legal/AcceptanceCheckbox';
 import AgeCheckbox from '../legal/AgeCheckbox';
 import OpenInAppButton from './OpenInAppButton';
+import ProviderButtons from './ProviderButtons';
 import TurnstileWidget, { type TurnstileHandle } from './TurnstileWidget';
 import { turnstileSiteKey } from '../../lib/auth/turnstile';
 
@@ -30,6 +31,11 @@ import { turnstileSiteKey } from '../../lib/auth/turnstile';
 // silently erased the only explanation on offer and replaced it with
 // "accounts are created by invitation" — the exact loop an expired invite
 // puts someone in.
+//
+// Sign-in options other than email (a passkey today) sit below the form, in
+// ProviderButtons, and only appear once GoTrue reports them switched on. They
+// are a shortcut beside the form, never in place of it: the form above is
+// still what every account can use.
 
 type Mode = 'signIn' | 'create' | 'reset' | 'resetSent' | 'confirmSent';
 
@@ -260,6 +266,8 @@ export default function LoginView() {
             )}
           </form>
         )}
+
+        {(mode === 'signIn' || mode === 'create') && <ProviderButtons mode={mode} />}
       </div>
     </div>
   );

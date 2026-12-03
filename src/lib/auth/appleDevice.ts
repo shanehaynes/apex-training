@@ -15,5 +15,6 @@ export function isAppleOs(userAgent: string): boolean {
 /** R3 and R5's rule: an Apple OS, a browser with WebAuthn, and GoTrue's switch on. */
 export function offersPasskeys(passkeysEnabled: boolean, win: Window | undefined = globalThis.window): boolean {
   if (!passkeysEnabled || !win) return false;
-  return isAppleOs(win.navigator.userAgent) && typeof win.PublicKeyCredential === 'function';
+  const webAuthn = (win as Window & { PublicKeyCredential?: unknown }).PublicKeyCredential;
+  return isAppleOs(win.navigator.userAgent) && typeof webAuthn === 'function';
 }
