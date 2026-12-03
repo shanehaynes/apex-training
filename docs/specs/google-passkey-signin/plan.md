@@ -128,7 +128,7 @@ Delivers: R8, R9, R10, R11, R12, R13
 - [x] The terms screen shows R12's sentence on `age-confirmation-required`, with a unit test on the mapping.
 - [x] Mock mode: `-apexMockPasskeys` turns on the option and an in-memory list. `SmokeUITests` gains `testPasskeySignInSignsIn` and `testPasskeysListAddsAndRemoves`, run on one simulator.
 - [x] `docs/ios/app-store.md`: the §2 4.8 line gives its reason, and §7 gains the passkey review-note sentence, a recording step and the new build in "The resubmission, in order". `docs/ios/backend-changes.md` notes the settings read.
-- [ ] The `reviewer` agent finds no Article V surface in the diff.
+- [x] The `reviewer` agent finds no Article V surface in the diff (R20: PASS, 2026-12-02; the fix commit re-grepped clean).
 
 ### M3 — Google on the web, and the account-creation guard
 Delivers: R14, R15, R16, R17, R18, R19
