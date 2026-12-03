@@ -115,7 +115,7 @@ Delivers: R1, R2, R3, R4, R5, R6, R7, R20
   - the Profile section listing, adding, renaming and removing against routed endpoints
 
   Shots in both projects. `npm run agent:check` is green.
-- [ ] The `reviewer` agent finds no Article V surface in the diff.
+- [x] The `reviewer` agent finds no Article V surface in the diff (R20: PASS, 2026-12-02; the fix commit re-grepped clean).
 
 ### M2 — Passkeys on iOS, and the resubmission docs
 Delivers: R8, R9, R10, R11, R12, R13

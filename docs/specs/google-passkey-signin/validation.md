@@ -30,7 +30,7 @@ with the requirements.
 | R17 | `linkError.test.ts` with GoTrue's real shapes, `#error=access_denied&error_code=signup_disabled&error_description=…`, the hook's message, and Google's consent denial (no `error_code`). Each gets its own sentence, never `expiredMessage`. `google-signin.spec.ts` covers the access_denied landing. | unit · e2e | not proven |
 | R18 | The stack-locked SQL test: `full_name` 'Ada Lovelace' → that name; `'  '` and `''` → the email prefix; 200 characters → 80. | integration | not proven |
 | R19 | `DEPLOY_MULTI_USER.md` names the test-key path, and the integration test runs `/api/signup` with Cloudflare's always-pass test secret. An `AuthContext` unit test covers the hook-message mapping. | integration · unit | not proven |
-| R20 | The `reviewer` agent's report on each milestone's diff names Article V and finds no new banner, toast, badge, post-sign-in sheet, default-on control or tip id. Proven at M1; M2 and M3 repeat the check in their own boxes. | review | not proven |
+| R20 | The `reviewer` agent's report on each milestone's diff names Article V and finds no new banner, toast, badge, post-sign-in sheet, default-on control or tip id. Proven at M1; M2 and M3 repeat the check in their own boxes. | review | proven (M1 reviewer report, R20: PASS) |
 
 ## Beyond the gate
 - **The real passkey ceremony.** Neither CI nor a simulator can run it against
