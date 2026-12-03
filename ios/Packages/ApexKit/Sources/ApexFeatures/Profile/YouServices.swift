@@ -73,6 +73,13 @@ public struct YouServices: Sendable {
         self.passkeys = passkeys
     }
 
+    /// The Passkeys row's model, only while GoTrue's settings report
+    /// passkeys on (R8): a backend alone does not show it.
+    @MainActor public var visiblePasskeys: PasskeysModel? {
+        guard let passkeys, passkeys.isEnabled else { return nil }
+        return passkeys
+    }
+
     /// `<origin>/api/mcp` — what an AI app is given as its server URL.
     public var mcpEndpoint: URL { publicOrigin.appendingPathComponent("api/mcp") }
     public var termsURL: URL { publicOrigin.appendingPathComponent("terms") }

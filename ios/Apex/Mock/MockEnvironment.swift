@@ -74,6 +74,16 @@ import Foundation
 ///                                   renames and removes over an in-memory
 ///                                   list that starts with one passkey. Fresh
 ///                                   each launch. Without it passkeys are off.
+///   -apexMockPasskeysSettingsOff    the same in-memory list exists, but
+///                                   GoTrue's settings report passkeys off
+///                                   (R8): neither the sign-in option nor the
+///                                   You → Account row shows
+///   -apexMockTermsAgeRequired       POST /api/terms-acceptance answers 400
+///                                   `{"error":"age-confirmation-required"}`,
+///                                   as the server does for an account with no
+///                                   18+ attestation (google-passkey-signin
+///                                   R12, R16); pair it with
+///                                   -apexMockTermsStale to meet the screen
 ///
 /// W7: the sheet's and the builder's writes (`/api/events`, `/api/event-instances`,
 /// `/api/workout-draft`, templates, definitions) are remembered and replayed
@@ -85,12 +95,15 @@ struct MockEnvironment {
     let tokens: any TokenProvider = StaticTokenProvider()
     let transport: FixtureTransport
     let streams: FixtureStreams
-    /// `-apexMockPasskeys`; nil (passkeys off) without it.
+    /// `-apexMockPasskeys` or `-apexMockPasskeysSettingsOff`; nil without either.
     let passkeys: PasskeyBackend?
+    /// What the mock's GoTrue settings report: on under `-apexMockPasskeys`,
+    /// off under `-apexMockPasskeysSettingsOff` though the list exists.
+    let passkeysEnabled: Bool
 
-    /// `termsStale` overrides `-apexMockTermsStale` for the unit tests, which
-    /// cannot set launch arguments.
-    init(termsStale: Bool? = nil, passkeys: Bool? = nil) {
+    /// `termsStale`, `passkeys`, `passkeysSettingsOff` and `termsAgeRequired`
+    /// override their launch arguments for the unit tests, which cannot set them.
+    init(termsStale: Bool? = nil, passkeys: Bool? = nil, passkeysSettingsOff: Bool? = nil, termsAgeRequired: Bool? = nil) {
         let failing = Self.argument("-apexMockFail")
         var failOnce: (route: String, count: Int)?
         if let route = Self.argument("-apexMockFailOnce") {
@@ -104,12 +117,14 @@ struct MockEnvironment {
             dense: CommandLine.arguments.contains("-apexMockDense"),
             runaway: CommandLine.arguments.contains("-apexMockRunaway"),
             termsStale: termsStale ?? CommandLine.arguments.contains("-apexMockTermsStale"),
-            termsStaleOn: Self.argument("-apexMockTermsStaleOn")
+            termsStaleOn: Self.argument("-apexMockTermsStaleOn"),
+            termsAgeRequired: termsAgeRequired ?? CommandLine.arguments.contains("-apexMockTermsAgeRequired")
         )
         streams = FixtureStreams()
-        self.passkeys = (passkeys ?? CommandLine.arguments.contains("-apexMockPasskeys"))
-            ? MockPasskeys(clock: clock).backend
-            : nil
+        let settingsOff = passkeysSettingsOff ?? CommandLine.arguments.contains("-apexMockPasskeysSettingsOff")
+        let on = (passkeys ?? CommandLine.arguments.contains("-apexMockPasskeys")) && !settingsOff
+        self.passkeys = on || settingsOff ? MockPasskeys(clock: clock).backend : nil
+        self.passkeysEnabled = on
     }
 
     /// `-apexMockHealth <state>`: see the flag list above. The choice lives in
@@ -259,6 +274,9 @@ actor FixtureTransport: HTTPTransport {
     private var termsStale: Bool
     /// `-apexMockTermsStaleOn`: the route whose first request publishes them.
     private var termsStaleOn: String?
+    /// `-apexMockTermsAgeRequired`: the acceptance is refused for want of an
+    /// 18+ attestation (R12), every time.
+    private let termsAgeRequired: Bool
     private var templateCopied = false
     /// Checklist rows skipped this session (`tip_seen: setup-skip:<id>`).
     private var skippedRows: [String] = []
@@ -307,7 +325,8 @@ actor FixtureTransport: HTTPTransport {
         var deletedFavorites: Set<String> = []
     }
 
-    init(failingRoute: String?, failOnce: (route: String, count: Int)? = nil, clock: any ApexClock, hasKey: Bool = false, corosStatus: String = "connected", freshUser: Bool = false, dense: Bool = false, runaway: Bool = false, termsStale: Bool = false, termsStaleOn: String? = nil) {
+    init(failingRoute: String?, failOnce: (route: String, count: Int)? = nil, clock: any ApexClock, hasKey: Bool = false, corosStatus: String = "connected", freshUser: Bool = false, dense: Bool = false, runaway: Bool = false, termsStale: Bool = false, termsStaleOn: String? = nil, termsAgeRequired: Bool = false) {
+        self.termsAgeRequired = termsAgeRequired
         self.dense = dense
         self.runaway = runaway
         self.termsStale = termsStale
@@ -404,6 +423,8 @@ actor FixtureTransport: HTTPTransport {
                 else { return refusal("The human check failed — try again.") }
                 return ok(Data(#"{"status":"pending"}"#.utf8))
             case ("POST", "/api/terms-acceptance"):
+                // The server's contract (docs/ios/backend-changes.md): 400, the code as `error`.
+                if termsAgeRequired { return refusal("age-confirmation-required") }
                 termsStale = false
                 return ok(Data(#"{"accepted":{"termsVersion":"terms-v1","privacyVersion":"privacy-v2","acceptedAt":"2026-09-08T12:00:00.000Z"},"current":true}"#.utf8))
             case ("GET", "/api/schedule"):

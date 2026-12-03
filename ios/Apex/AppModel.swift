@@ -122,7 +122,13 @@ final class AppModel {
     #if DEBUG
     /// `-apexMockPasskeys`: the mock's in-memory passkeys. Nil otherwise.
     private var mockPasskeys: PasskeyBackend?
+    /// What the mock's settings report; false under `-apexMockPasskeysSettingsOff`.
+    private var mockPasskeysEnabled = false
     #endif
+    /// R12: set-password's acceptance POST was refused for want of an 18+
+    /// attestation. The terms screen that follows shows it from the start,
+    /// instead of after a second Accept meets the same refusal.
+    private(set) var termsRefusal: String?
 
     init(auth: AuthService) {
         self.auth = auth
@@ -181,6 +187,7 @@ final class AppModel {
         self.schedule = Self.makeSchedule(client: client, cache: mock.cache, clock: mock.clock, streams: mock.streams, realtime: nil)
         self.analytics = Self.makeAnalytics(client: client, cache: mock.cache, clock: mock.clock, realtime: nil)
         self.mockPasskeys = mock.passkeys
+        self.mockPasskeysEnabled = mock.passkeysEnabled
         watchTerms(client)
     }
 
@@ -438,7 +445,7 @@ final class AppModel {
         let enabled: Bool
         if auth == nil {
             #if DEBUG
-            enabled = mockPasskeys != nil
+            enabled = mockPasskeysEnabled
             #else
             enabled = false
             #endif
@@ -449,6 +456,12 @@ final class AppModel {
         }
         passkeysEnabled = enabled
         passkeys?.isEnabled = enabled
+    }
+
+    /// What the sign-in screen offers: the option only while the settings
+    /// report passkeys on (R8, R9); nil leaves the screen as it was before.
+    var passkeyOptions: PasskeyOptions? {
+        passkeysEnabled ? PasskeyOptions(signIn: { [weak self] in await self?.signInWithPasskey() }) : nil
     }
 
     /// The sign-in screen's passkey button: nil on success or a cancel, else
@@ -591,20 +604,25 @@ final class AppModel {
     }
 
     func setPassword(_ password: String, acceptTerms: Bool) async -> String? {
-        guard let auth else {
+        if let auth {
+            do {
+                try await auth.setPassword(password)
+            } catch {
+                return Self.readable(error)
+            }
+        } else {
             mockState = .signedIn(userID: "ios-fixture-user", email: "agent@apex.local")
-            return nil
-        }
-        do {
-            try await auth.setPassword(password)
-        } catch {
-            return Self.readable(error)
         }
         // After the password lands, not before (SetPasswordView.tsx): the
         // ledger stays free of rows for abandoned set-ups. Non-fatal — the
-        // gate asks again on the next load.
+        // gate asks again on the next load — except that an 18+ refusal (R12)
+        // is kept for the terms screen that gate puts up.
         if acceptTerms, let client {
-            _ = try? await client.data(for: .termsAcceptance)
+            do {
+                _ = try await client.data(for: .termsAcceptance)
+            } catch let error as APIError {
+                termsRefusal = TermsAcceptanceRefusal.message(for: error)
+            } catch {}
         }
         needsTermsAcceptance = false
         return nil
@@ -723,6 +741,7 @@ final class AppModel {
             return Self.readable(error)
         }
         termsUpdate = nil
+        termsRefusal = nil
         ToastBus.shared.post("Thanks — you're all set.", level: .success)
         Task {
             await trackerServices?.queue.resume()
@@ -801,6 +820,7 @@ final class AppModel {
         meals = nil
         onboarding = nil
         termsUpdate = nil
+        termsRefusal = nil
         gateMetMidCheck = false
         // The next account's profile holds whatever it holds.
         confirmedTimezone = nil

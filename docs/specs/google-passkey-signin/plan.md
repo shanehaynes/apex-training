@@ -215,6 +215,10 @@ your device or password manager."*
 - 2026-12-02 · M2: the You entry also needed `YouServices.swift` (a `passkeys: PasskeysModel?` field and `YouRoute.passkeys`), because the route enum and the services struct live there. No other behaviour in that file changed.
 - 2026-12-02 · M2: the new snapshots are a new file, `ApexTests/PasskeySnapshotTests.swift`, so no existing test file changed; `testSignInScreen`'s reference is untouched and still passes.
 - 2026-12-02 · M2: app-store.md's new resubmission step is numbered 4a, so the existing "step 5", "step 6" references stay true.
+- 2026-12-02 · M2 review fixes: the two passkey gates are now pure reads a unit test can see, `AppModel.passkeyOptions` (sign-in) and `YouServices.visiblePasskeys` (the You row), and the mock gained `-apexMockPasskeysSettingsOff` (a list exists, the settings say off), because the mock's `auth == nil` path never ran the settings read.
+- 2026-12-02 · M2 review fixes: set-password's acceptance POST no longer drops an 18+ refusal. The password still lands and the flow still goes on; the sentence is kept as `AppModel.termsRefusal` and the terms screen the gate puts up next opens on it (`TermsUpdateView(refusal:)`). The mock's set-password now sends that POST too, as the live one does. Sending the athlete back to set-password instead would strand a password that is already set.
+- 2026-12-02 · M2 review fixes: the Passkeys copy no longer assumes a password (a Google-born account may have none): the hint says "with nothing to type", Remove says "You can still sign in with your password, if you have set one, or another passkey."
+- 2026-12-02 · M2 review fixes: SwiftUI presents `.alert` through UIAlertController, which drops the rename field's and Save's accessibility identifiers, so the rename UI test queries inside `app.alerts["Rename passkey"]`. The identifiers stay in the view, harmless.
 
 ## Session log
 - 2026-12-02 · Spec written, then revised for the reviewer's 14 findings. Also read GoTrue `signup.go`, `magic_link.go` and `resend.go` (the pending-address exposure, Rollout 3).

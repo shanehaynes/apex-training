@@ -158,7 +158,7 @@ public struct YouRootView: View {
             SettingsLink("Avatar", value: Avatars.avatar(for: model.avatarKey).label, to: YouRoute.avatar, identifier: "you.row.avatar")
             SettingsDivider()
             SettingsLink("Change password", to: YouRoute.password, identifier: "you.row.password")
-            if let passkeys = model.services.passkeys, passkeys.isEnabled {
+            if model.services.visiblePasskeys != nil {
                 SettingsDivider()
                 SettingsLink("Passkeys", to: YouRoute.passkeys, identifier: "you.row.passkeys")
             }

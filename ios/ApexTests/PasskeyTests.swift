@@ -106,4 +106,58 @@ final class PasskeyTests: XCTestCase {
         off.ensureQueue(owner: "ios-fixture-user", email: "agent@apex.local")
         XCTAssertNil(off.you?.services.passkeys, "no backend, no row")
     }
+
+    /// R8 with a backend present: the settings alone decide. Off, the sign-in
+    /// screen gets no option and You → Account no row, though the list exists.
+    @MainActor
+    func testSettingsOffHidesBothEntriesThoughABackendExists() async {
+        let off = AppModel(mock: MockEnvironment(passkeysSettingsOff: true))
+        await off.loadAuthSettings()
+        XCTAssertFalse(off.passkeysEnabled)
+        XCTAssertNil(off.passkeyOptions, "no sign-in option")
+        _ = await off.signIn(email: "agent@apex.local", password: "x")
+        off.ensureQueue(owner: "ios-fixture-user", email: "agent@apex.local")
+        await off.loadAuthSettings()
+        XCTAssertNotNil(off.you?.services.passkeys, "the backend is there")
+        XCTAssertNil(off.you?.services.visiblePasskeys, "but the row is not")
+
+        let on = AppModel(mock: MockEnvironment(passkeys: true))
+        await on.loadAuthSettings()
+        XCTAssertNotNil(on.passkeyOptions)
+        on.ensureQueue(owner: "ios-fixture-user", email: "agent@apex.local")
+        XCTAssertNotNil(on.you?.services.visiblePasskeys)
+    }
+
+    // MARK: - The terms 18+ refusal (R12)
+
+    /// Accept on the terms screen meets the server's 400
+    /// `{"error":"age-confirmation-required"}` and returns R12's sentence.
+    @MainActor
+    func testTheTermsScreenNamesTheFixForAnAgeRefusal() async {
+        let model = AppModel(mock: MockEnvironment(termsStale: true, termsAgeRequired: true))
+        _ = await model.signIn(email: "agent@apex.local", password: "x")
+        await model.checkTerms()
+        XCTAssertNotNil(model.termsUpdate)
+        let message = await model.acceptUpdatedTerms()
+        XCTAssertEqual(message, TermsAcceptanceRefusal.ageConfirmationSentence)
+        XCTAssertNotNil(model.termsUpdate, "the screen stays up")
+    }
+
+    /// Set-password's acceptance POST meets the same refusal: the password
+    /// still lands, and the sentence is kept for the terms screen the gate
+    /// puts up next, instead of being dropped.
+    @MainActor
+    func testSetPasswordKeepsAnAgeRefusalForTheTermsScreen() async {
+        let model = AppModel(mock: MockEnvironment(termsStale: true, termsAgeRequired: true))
+        let error = await model.setPassword("correct-horse-battery", acceptTerms: true)
+        XCTAssertNil(error, "the password is set either way")
+        XCTAssertEqual(model.state, .signedIn(userID: "ios-fixture-user", email: "agent@apex.local"))
+        XCTAssertEqual(model.termsRefusal, TermsAcceptanceRefusal.ageConfirmationSentence)
+        await model.checkTerms()
+        XCTAssertNotNil(model.termsUpdate, "the gate still asks")
+
+        let accepted = AppModel(mock: MockEnvironment(termsStale: true))
+        _ = await accepted.setPassword("correct-horse-battery", acceptTerms: true)
+        XCTAssertNil(accepted.termsRefusal, "an acceptance that lands leaves nothing to show")
+    }
 }

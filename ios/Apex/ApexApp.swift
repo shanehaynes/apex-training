@@ -112,7 +112,7 @@ struct RootView: View {
                 ),
                 // Only when GoTrue reports passkeys on (R8, R9): off, the
                 // screen is the one it was before passkeys.
-                passkey: model.passkeysEnabled ? PasskeyOptions(signIn: { await model.signInWithPasskey() }) : nil,
+                passkey: model.passkeyOptions,
                 onSignIn: { email, password in
                     await model.signIn(email: email, password: password)
                 },
@@ -154,6 +154,7 @@ struct RootView: View {
                             termsURL: AppConfig.publicOrigin.appendingPathComponent("terms"),
                             privacyURL: AppConfig.publicOrigin.appendingPathComponent("privacy"),
                             you: model.you,
+                            refusal: model.termsRefusal,
                             onAccept: { await model.acceptUpdatedTerms() },
                             onSignOut: { model.signOut() }
                         )

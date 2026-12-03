@@ -114,7 +114,7 @@ public struct PasskeysView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.lg) {
-                Hint("A passkey signs you in with Face ID or Touch ID instead of your password. iCloud Keychain keeps it on your other Apple devices, so it also signs in to apex-training.app in Safari or Chrome on your Mac.")
+                Hint("A passkey signs you in with Face ID or Touch ID, with nothing to type. iCloud Keychain keeps it on your other Apple devices, so it also signs in to apex-training.app in Safari or Chrome on your Mac.")
                 if let problem = model.problem { InlineError(problem, identifier: "passkeys.error") }
                 list
                 ApexButton("Add a passkey", kind: .secondary, isLoading: model.isAdding) {
@@ -145,7 +145,7 @@ public struct PasskeysView: View {
             Button("Remove passkey", role: .destructive) { Task { await model.remove(passkey) } }
                 .accessibilityIdentifier("passkeys.remove.confirm")
         } message: { _ in
-            Text("It will no longer sign in to Apex. Your password and any other passkeys still work. Your password manager keeps its copy until you delete it there.")
+            Text("It will no longer sign in to Apex. You can still sign in with your password, if you have set one, or another passkey. Your password manager keeps its copy until you delete it there.")
         }
     }
 

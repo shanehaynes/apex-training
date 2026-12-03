@@ -596,6 +596,9 @@ that is absent or not a boolean all read as off, and email + password never wait
 passkey calls themselves are supabase-swift 2.55.1's experimental API (`/auth/v1/passkeys/…`),
 behind `@_spi(Experimental)` in `ApexAuth` only.
 
+### `POST /api/terms-acceptance`: the 18+ refusal (M3 must answer exactly this)
+An account with no 18+ attestation gets HTTP 400 with body `{"error":"age-confirmation-required"}`; the app maps that to R12's sentence (`TermsAcceptanceRefusal`) on the terms screen and after set-password.
+
 ## Not in this roadmap (Backlog)
 `device_tokens` migration + `/api/devices` + APNs sender (push).
 
