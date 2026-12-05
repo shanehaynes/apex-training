@@ -87,8 +87,12 @@ same page the About screen links to. Terms: `/terms`.
   reset redirect all say `apex-training.app`. `apextrainingcalendar.vercel.app` stays a second
   associated domain for TestFlight builds archived before the cut-over — never redirect it, and
   keep it in the Supabase allow-list.
-- **Sign in with Apple** not required: the app offers only its own email + password, no
-  third-party or social login (guideline 4.8 applies to third-party login only).
+- **Sign in with Apple** not required, because guideline 4.8 covers third-party and social
+  login only, and the app has none. Builds 509 and 659 offer only Apex's own email + password.
+  From the build after docs/specs/google-passkey-signin M2 (§7), a passkey joins them, and it is
+  still Apex's own account: a WebAuthn credential for `apex-training.app` that Supabase Auth
+  verifies, kept in the user's iCloud Keychain, never an identity from another company. Google
+  sign-in exists on the web only; adding it to iOS would bring 4.8 in (that feature's Next brief).
 - **Export compliance** answered in the build: `ITSAppUsesNonExemptEncryption = false`
   (`ios/Apex/Info.plist`) — HTTPS only.
 - **Account deletion** (5.1.1(v)): You → Data → Delete account → `DELETE /api/account`
@@ -410,6 +414,23 @@ account screen links to the Terms.
   sign-up from step 5 of the order below, not a Supabase invite.
 - **§6**: read "1.0" as the first App Store version (1.1.0) and "1.0.1" as the next (1.1.1).
 
+**Passkeys** (docs/specs/google-passkey-signin M2), from the next TestFlight build after that
+PR (step 4a below). The app shows the option only when Supabase reports passkeys on
+(`GET /auth/v1/settings` → `passkeys_enabled`), so these lines apply only if production has
+passkeys switched on when the build is submitted. That switch waits for a privacy version that
+covers passkeys (the feature's Open questions); with it off, the button is hidden and the notes
+and recording leave passkeys out.
+
+- **Registration line** (review notes), one more sentence: "The sign-in screen also offers
+  Sign in with a passkey. It signs in to the same Apex account with Face ID, using a passkey the
+  user added under You > Account > Passkeys or on apex-training.app. It is Apex's own account,
+  not a third-party login."
+- **Recording step 2**, after signing in as the demo account: You › Account › Passkeys → *Add a
+  passkey* (the Face ID sheet) → sign out → *Sign in with a passkey* → the schedule. Then You ›
+  Account › Passkeys → remove it, so the demo account goes back to the review with none.
+- **Build line**: the new build's number in place of "1.1.0 (659)", read from App Store Connect
+  once it is uploaded.
+
 ### The resubmission, in order
 
 1. **The legal text. Done 2026-11-02: #527 merged, terms-v2 and privacy-v2 live.** Web sign-up had been open since 2026-10-17
@@ -450,6 +471,13 @@ account screen links to the Terms.
    *Export my data* in You › Data. Shane gave the go on 2026-11-03, and 659 used it. A rebuild
    (step 5's sign-up or App Review finds a defect) needs a new go from him, then
    `gh workflow run testflight.yml --ref main -f changelog="…"` from a green `main`.
+4a. **The next TestFlight build after docs/specs/google-passkey-signin M2 merges (Shane's go)**,
+   from a green `main` (`gh workflow run testflight.yml --ref main -f changelog="…"`). It adds
+   *Sign in with a passkey* and You › Account › Passkeys, both hidden until production reports
+   passkeys on, and the updated-terms screen's sentence for an account that still needs its 18+
+   step on the web. If passkeys are to be shown to App Review, the feature's Rollout step 1
+   (passkeys enabled with RP ID `apex-training.app`) comes first, and it waits for a privacy
+   version covering passkeys. Steps 5–8 then run on this build, not 659.
 5. **One real sign-up on that build** (open-signup M3's last box): a fresh inbox; the Cloudflare
    check passes; the email comes from invites@; its link's *Open in the Apex app* lands on
    set-password; the password signs in on the app and the web; `age_confirmed_at` is set in

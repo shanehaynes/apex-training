@@ -119,16 +119,16 @@ Delivers: R1, R2, R3, R4, R5, R6, R7, R20
 
 ### M2 — Passkeys on iOS, and the resubmission docs
 Delivers: R8, R9, R10, R11, R12, R13
-- [ ] An `ApexCore` `AuthSettings` decodes `passkeys_enabled` and `external.google`, tested for present, absent and malformed input. The app reads it at sign-in, and a failed read leaves passkeys off.
-- [ ] `AuthService` gains `signInWithPasskey(anchor:)`, `registerPasskey(anchor:)`, `listPasskeys()`, `renamePasskey(id:name:)` and `deletePasskey(id:)`.
+- [x] An `ApexCore` `AuthSettings` decodes `passkeys_enabled` and `external.google`, tested for present, absent and malformed input. The app reads it at sign-in, and a failed read leaves passkeys off.
+- [x] `AuthService` gains `signInWithPasskey(anchor:)`, `registerPasskey(anchor:)`, `listPasskeys()`, `renamePasskey(id:name:)` and `deletePasskey(id:)`.
   - The experimental SPI import stays in `ApexAuth`.
   - Outcomes map through a pure function (canceled → silent, other → sentence), with unit tests.
-- [ ] `SignInView` takes an optional `PasskeyOptions`. When it is set, it shows `signin.passkey` under the submit. When it is nil, the screen and the existing `testSignInScreen` snapshot are unchanged. A new snapshot shows the option.
-- [ ] The Passkeys screen (list, Add, Rename, Remove with confirmation) opens from You → Account and uses `ApexUI` tokens only.
-- [ ] The terms screen shows R12's sentence on `age-confirmation-required`, with a unit test on the mapping.
-- [ ] Mock mode: `-apexMockPasskeys` turns on the option and an in-memory list. `SmokeUITests` gains `testPasskeySignInSignsIn` and `testPasskeysListAddsAndRemoves`, run on one simulator.
-- [ ] `docs/ios/app-store.md`: the §2 4.8 line gives its reason, and §7 gains the passkey review-note sentence, a recording step and the new build in "The resubmission, in order". `docs/ios/backend-changes.md` notes the settings read.
-- [ ] The `reviewer` agent finds no Article V surface in the diff.
+- [x] `SignInView` takes an optional `PasskeyOptions`. When it is set, it shows `signin.passkey` under the submit. When it is nil, the screen and the existing `testSignInScreen` snapshot are unchanged. A new snapshot shows the option.
+- [x] The Passkeys screen (list, Add, Rename, Remove with confirmation) opens from You → Account and uses `ApexUI` tokens only.
+- [x] The terms screen shows R12's sentence on `age-confirmation-required`, with a unit test on the mapping.
+- [x] Mock mode: `-apexMockPasskeys` turns on the option and an in-memory list. `SmokeUITests` gains `testPasskeySignInSignsIn` and `testPasskeysListAddsAndRemoves`, run on one simulator.
+- [x] `docs/ios/app-store.md`: the §2 4.8 line gives its reason, and §7 gains the passkey review-note sentence, a recording step and the new build in "The resubmission, in order". `docs/ios/backend-changes.md` notes the settings read.
+- [x] The `reviewer` agent finds no Article V surface in the diff (R20: PASS, 2026-12-02; the fix commit re-grepped clean).
 
 ### M3 — Google on the web, and the account-creation guard
 Delivers: R14, R15, R16, R17, R18, R19
@@ -230,6 +230,16 @@ your device or password manager."*
 - 2026-12-02 · M3: `service_role` keeps execute on `hook_before_user_created` (only anon, authenticated and public are revoked, as Supabase documents): `prod-schema-check.mjs` finds functions through PostgREST's schema with the service key. The function reads and writes nothing.
 - 2026-12-02 · M3: each provider button has its own error line id (`passkey-error`, `google-error`); a Google click keeps the button busy, because success is the page leaving.
 - 2026-12-02 · M1: the R6 stack-locked proof is `api/__tests__/integration/account-passkeys.integration.test.ts`; the local stack's `auth.webauthn_credentials.user_id` carries `ON DELETE CASCADE` to `auth.users`, so `DELETE /api/account` needs no sweep of its own.
+- 2026-12-02 · M2: the passkey button sits under "Forgot password?", which belongs to the password form, behind the "or" divider; the Passkeys row in You → Account shows on the same rule as the sign-in option (settings report passkeys on), and the app re-reads the settings after every sign-in because a restored session never shows sign-in.
+- 2026-12-02 · M2: the pure mappings live in ApexCore beside `AuthSettings` (`Passkeys.swift`: `Passkey`, `PasskeyFailure.from(errorCode:)`, `PasskeyOutcome.message`; `TermsAcceptanceRefusal.swift`), so a Linux session proves them. The classifier from `ASAuthorizationError`, `URLError` and the SDK's `AuthError` to `PasskeyFailure` needs Apple and SDK types, so it is `AuthService.passkeyFailure` in ApexAuth, tested in ApexTests.
+- 2026-12-02 · M2: R12's sentence is chosen in `AppModel.acceptUpdatedTerms`, where the POST's error already becomes the screen's text; `TermsUpdateView` is unchanged.
+- 2026-12-02 · M2: the You entry also needed `YouServices.swift` (a `passkeys: PasskeysModel?` field and `YouRoute.passkeys`), because the route enum and the services struct live there. No other behaviour in that file changed.
+- 2026-12-02 · M2: the new snapshots are a new file, `ApexTests/PasskeySnapshotTests.swift`, so no existing test file changed; `testSignInScreen`'s reference is untouched and still passes.
+- 2026-12-02 · M2: app-store.md's new resubmission step is numbered 4a, so the existing "step 5", "step 6" references stay true.
+- 2026-12-02 · M2 review fixes: the two passkey gates are now pure reads a unit test can see, `AppModel.passkeyOptions` (sign-in) and `YouServices.visiblePasskeys` (the You row), and the mock gained `-apexMockPasskeysSettingsOff` (a list exists, the settings say off), because the mock's `auth == nil` path never ran the settings read.
+- 2026-12-02 · M2 review fixes: set-password's acceptance POST no longer drops an 18+ refusal. The password still lands and the flow still goes on; the sentence is kept as `AppModel.termsRefusal` and the terms screen the gate puts up next opens on it (`TermsUpdateView(refusal:)`). The mock's set-password now sends that POST too, as the live one does. Sending the athlete back to set-password instead would strand a password that is already set.
+- 2026-12-02 · M2 review fixes: the Passkeys copy no longer assumes a password (a Google-born account may have none): the hint says "with nothing to type", Remove says "You can still sign in with your password, if you have set one, or another passkey."
+- 2026-12-02 · M2 review fixes: SwiftUI presents `.alert` through UIAlertController, which drops the rename field's and Save's accessibility identifiers, so the rename UI test queries inside `app.alerts["Rename passkey"]`. The identifiers stay in the view, harmless.
 
 ## Session log
 - 2026-12-02 · M3 built in `feat/google-signin-web`: phase61 (hook + `handle_new_user` name rule), `config.toml` blocks, create-then-invite `/api/signup`, the 18+ step, Google on the card, the OAuth return sentences, DEPLOY §7. Check 4 is blocked (Decisions). Read GoTrue master `signup.go`, `magic_link.go`, `external.go` (`redirectErrors`, `getErrorQueryString`), `provider/oauth.go`, `admin.go`, `hookserrors`; probed the local stack.

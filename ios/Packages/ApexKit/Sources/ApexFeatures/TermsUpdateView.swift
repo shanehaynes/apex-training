@@ -16,6 +16,9 @@ public struct TermsUpdateView: View {
     private let termsURL: URL
     private let privacyURL: URL
     private let you: YouModel?
+    /// A refusal the app already met before this screen showed (R12: the
+    /// set-password acceptance), shown until Accept gives a newer answer.
+    private let refusal: String?
     private let onAccept: () async -> String?
     private let onSignOut: () -> Void
 
@@ -30,7 +33,7 @@ public struct TermsUpdateView: View {
     /// for its snapshot.
     public init(
         status: TermsStatus, email: String?, termsURL: URL, privacyURL: URL, you: YouModel?,
-        accountDataUnfolded: Bool = false,
+        accountDataUnfolded: Bool = false, refusal: String? = nil,
         onAccept: @escaping () async -> String?, onSignOut: @escaping () -> Void
     ) {
         self.status = status
@@ -38,6 +41,7 @@ public struct TermsUpdateView: View {
         self.termsURL = termsURL
         self.privacyURL = privacyURL
         self.you = you
+        self.refusal = refusal
         self._showsAccountData = State(initialValue: accountDataUnfolded)
         self.onAccept = onAccept
         self.onSignOut = onSignOut
@@ -97,7 +101,7 @@ public struct TermsUpdateView: View {
                 .disabled(isWorking)
                 .accessibilityIdentifier("terms.accept.toggle")
 
-                if let problem {
+                if let problem = problem ?? refusal {
                     Text(problem)
                         .font(.apex(.display, size: TypeScale.sm, relativeTo: .callout))
                         .foregroundStyle(ApexPalette.dangerText)
