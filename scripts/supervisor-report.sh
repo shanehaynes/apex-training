@@ -230,7 +230,18 @@ case $auth_code in
       auth_named=1
       echo "ACTION Supabase auth redirects point off the public domain — invites and password resets land on Vercel's SSO wall; fix Authentication → URL Configuration (DEPLOY_MULTI_USER.md step 1)"
     fi
-    if printf '%s\n' "$auth_signup" | grep -q '✗'; then
+    # With sign-ups on (google-passkey-signin), check 4 probes POST
+    # /auth/v1/otp and the Before User Created hook is the guard; a failed
+    # probe is fixed in Auth Hooks, not in Sign In / Up. The check's own
+    # "ACTION delete the probe user …" line is indented above with the rest
+    # of its output, which supervisor.yml's '^ACTION' never sees, so the
+    # address is carried into this line.
+    if printf '%s\n' "$auth_signup" | grep -q '✗ POST /auth/v1/otp'; then
+      auth_named=1
+      auth_probe=$(printf '%s\n' "$auth_out" | sed -n 's/^ACTION delete the probe user \([^ ]*\) .*/\1/p' | head -1)
+      echo "ACTION production sign-up is on and the sign-up probe did not get the Before User Created hook's refusal — the hook is missing or not provably on; check it is attached: Supabase → Authentication → Auth Hooks → Before User Created → public.hook_before_user_created (DEPLOY_MULTI_USER.md §7)${auth_probe:+; then delete the probe user $auth_probe in Authentication → Users}"
+    fi
+    if printf '%s\n' "$auth_signup" | grep '✗' | grep -vq '✗ POST /auth/v1/otp'; then
       auth_named=1
       echo "ACTION production Supabase sign-up is open, or a pinned auth setting drifted — /api/* has no allowlist behind that toggle and docs/ios/app-store.md rests App Review 5.1.1 on invite-only; fix Authentication → Sign In / Up (DEPLOY_MULTI_USER.md step 1.2)"
     fi

@@ -255,7 +255,7 @@ signup_disabled_check() {
   echo
   echo "── production sign-up (closed, or open to Google alone behind the hook)"
 
-  local key settings probe_email res code body error_code msg providers extra p pin want why got
+  local key settings probe_email res code body error_code msg providers extra p pin want why got past_hook detail
 
   key=$(anon_key_for_project)
   if [ -z "$key" ]; then
@@ -340,13 +340,34 @@ signup_disabled_check() {
     error_code=$(printf '%s' "$body" | json_at error_code)
     msg=$(printf '%s' "$body" | json_at msg)
 
+    # Past the hook: GoTrue creates the user and sends its mail in one
+    # transaction (signup.go), so any answer from the sending step proves the
+    # hook let the probe through. A 2xx committed the user. A 400
+    # email_address_invalid (mail.go, sendEmail: the .invalid address failed
+    # validation at send time) or a 500 "Error sending ... email" rolled it
+    # back, so there is nothing to delete, but the hook is just as missing.
+    past_hook=""
+    if [ "${code#2}" != "$code" ]; then
+      past_hook=created
+    elif { [ "$code" = 400 ] && [ "$error_code" = email_address_invalid ]; } \
+      || { [ "$code" = 500 ] && printf '%s' "$msg" | grep -qi 'sending .*email'; }; then
+      past_hook=rolled-back
+    fi
+
     if [ "$code" = 403 ] && [ "$msg" = "$hook_message" ]; then
       echo "   ✓ POST /auth/v1/otp (create_user) is refused by the hook: 403 \"$hook_message\""
-    elif [ "${code#2}" != "$code" ]; then
-      echo "   ✗ POST /auth/v1/otp (create_user) answered $code: the Before User Created hook is MISSING" >&2
-      echo "     and anyone can create an account. Supabase → Authentication → Auth Hooks →" >&2
-      echo "     Before User Created → public.hook_before_user_created (DEPLOY_MULTI_USER.md §7)." >&2
-      echo "ACTION delete the probe user $probe_email in Supabase → Authentication → Users" >&2
+    elif [ -n "$past_hook" ]; then
+      detail=""
+      [ "$past_hook" = created ] || detail=" ${error_code:-$msg}"
+      echo "   ✗ POST /auth/v1/otp (create_user) answered $code$detail: the Before User Created hook is MISSING" >&2
+      echo "     (the probe got past it) and anyone can create an account." >&2
+      echo "     Fix: Supabase → Authentication → Auth Hooks → Before User Created → public.hook_before_user_created" >&2
+      echo "     (DEPLOY_MULTI_USER.md §7)." >&2
+      if [ "$past_hook" = created ]; then
+        echo "ACTION delete the probe user $probe_email in Supabase → Authentication → Users" >&2
+      else
+        echo "     GoTrue rolled the probe user back when the mail step failed: nothing to delete." >&2
+      fi
       failed=1
     else
       echo "   ✗ POST /auth/v1/otp (create_user) answered $code ${error_code:-${msg:-with no error code}}," >&2

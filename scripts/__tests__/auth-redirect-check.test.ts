@@ -308,6 +308,24 @@ describe('auth-redirect-check.sh — sign-up on, guarded by the hook (google-pas
     expect(res.stderr).toContain(`ACTION delete the probe user ${probe} in Supabase → Authentication → Users`);
   });
 
+  // GoTrue creates the user and sends its mail in one transaction, so an answer
+  // from the sending step means the probe got past the hook: the hook is
+  // missing, though the rollback left no user to delete.
+  it.each([
+    ['400 email_address_invalid', { status: 400, body: { code: 400, error_code: 'email_address_invalid', msg: 'Email address "x@example.invalid" is invalid' } }],
+    ['500 while sending the mail', { status: 500, body: { code: 500, error_code: 'unexpected_failure', msg: 'Error sending confirmation email' } }],
+  ])('a %s got past the hook: names it MISSING with the Auth Hooks fix, and no probe user to delete', async (_, otp) => {
+    const project = await stubProject({ settings: open, otp });
+    const res = await run(env(project));
+
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain(`answered ${otp.status} ${otp.body.error_code}: the Before User Created hook is MISSING`);
+    expect(res.stderr).toContain('Auth Hooks → Before User Created → public.hook_before_user_created');
+    expect(res.stderr).toContain('nothing to delete');
+    expect(res.stderr).not.toMatch(/^ACTION/m);
+    expect(res.stderr).not.toContain('not provably on');
+  });
+
   it('fails on a rate limit or a server error', async () => {
     for (const status of [429, 500]) {
       const project = await stubProject({

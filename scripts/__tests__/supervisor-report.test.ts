@@ -312,3 +312,138 @@ describe('supervisor-report.sh: a nightly red only in evals, or a run not finish
     expect(calls.some((c) => c[0] === 'run' && c[1] === 'view')).toBe(false);
   });
 });
+
+// The `── production auth redirects` block, with the check stubbed: the sweep
+// indents the check's whole output, and supervisor.yml acts only on lines
+// that start with ACTION, so the sweep's own un-indented line is the only one
+// that reaches anyone. With sign-ups on (google-passkey-signin), a failed
+// /otp probe is fixed in Auth Hooks, not in Sign In / Up, and a probe that
+// created a user needs that user deleted. The stub prints what
+// auth-redirect-check.sh prints for each case.
+describe('supervisor-report.sh: the auth check failing for the Before User Created hook names Auth Hooks', { timeout: 60_000 }, () => {
+  let tmp: string;
+  let work: string;
+  let gh: string;
+
+  const PROBE = 'apex-signup-probe-1764950000-4242@example.invalid';
+  const HEAD = [
+    '── Supabase auth redirect configuration',
+    '   project:  https://prmlzrkcfvmfapauoxqn.supabase.co',
+    '   expected: https://apex-training.app',
+    '   ✓ Site URL is the public origin',
+    '   ✓ https://apex-training.app is on the Redirect URLs allow-list',
+    '   ✓ https://apex-training.app serves 200 with no SSO wall',
+    '',
+    '── production sign-up (closed, or open to Google alone behind the hook)',
+  ];
+  const HOOK_MODE = '   · disable_signup is false: sign-ups are on, so the Before User Created hook is the guard';
+  const missing = (answered: string) => [
+    `   ✗ POST /auth/v1/otp (create_user) answered ${answered}: the Before User Created hook is MISSING`,
+    '     (the probe got past it) and anyone can create an account.',
+    '     Fix: Supabase → Authentication → Auth Hooks → Before User Created → public.hook_before_user_created',
+    '     (DEPLOY_MULTI_USER.md §7).',
+  ];
+  const TAIL = [
+    '   ✓ mailer_autoconfirm is false',
+    '   ✓ enabled auth providers (email google) are within {email, google}',
+    '   ✓ anonymous_users is false',
+    '── FAILED: auth links do not lead to the public app, or sign-up is open (see DEPLOY_MULTI_USER.md)',
+  ];
+
+  beforeAll(() => {
+    execFileSync('jq', ['--version']);
+    tmp = mkdtempSync(join(tmpdir(), 'apex-supervisor-auth-'));
+    work = join(tmp, 'work');
+    mkdirSync(join(work, 'scripts'), { recursive: true });
+    execFileSync('git', ['init', '-q', '-b', 'main', work]);
+    copyFileSync(join(repo, 'scripts/supervisor-report.sh'), join(work, 'scripts/supervisor-report.sh'));
+    // No origin/main in this repo, so the sweep runs this checkout's copy.
+    const check = join(work, 'scripts/auth-redirect-check.sh');
+    writeFileSync(check, '#!/usr/bin/env bash\ncat "$AUTH_STUB_OUT"\nexit 1\n');
+    chmodSync(check, 0o755);
+    gh = join(tmp, 'gh');
+    writeFileSync(gh, GH_STUB);
+    chmodSync(gh, 0o755);
+  });
+
+  afterAll(() => {
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  /** The sweep's ACTION lines (as supervisor.yml greps them) and its auth block, for the check printing `lines`. */
+  const sweepAuth = async (lines: string[]) => {
+    const id = Math.random().toString(36).slice(2);
+    const fixture = join(tmp, `gh-${id}.json`);
+    writeFileSync(fixture, JSON.stringify({ runs: [] }));
+    const out = join(tmp, `auth-${id}.txt`);
+    writeFileSync(out, `${lines.join('\n')}\n`);
+    const { stdout } = await run('bash', [join(work, 'scripts/supervisor-report.sh'), '--no-local'], {
+      cwd: work,
+      env: { PATH: process.env.PATH, HOME: tmp, GH: gh, GH_FIXTURE: fixture, AUTH_STUB_OUT: out, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    });
+    const all = stdout.split('\n');
+    const start = all.indexOf('── production auth redirects');
+    const end = all.indexOf('── production database schema', start);
+    return { actions: all.filter((l) => /^ACTION/.test(l)), auth: all.slice(start, end).join('\n') };
+  };
+
+  it('a 2xx probe (hook missing, user created): one un-indented ACTION names Auth Hooks and the probe user, not Sign In / Up', async () => {
+    const { actions, auth } = await sweepAuth([
+      ...HEAD, HOOK_MODE, ...missing('200'),
+      `ACTION delete the probe user ${PROBE} in Supabase → Authentication → Users`,
+      ...TAIL,
+    ]);
+    // The check's own ACTION line is shown, indented, so the workflow never sees it.
+    expect(auth).toContain(`   ACTION delete the probe user ${PROBE}`);
+    const hook = actions.filter((l) => l.includes('Auth Hooks'));
+    expect(hook).toHaveLength(1);
+    expect(hook[0]).toContain('Before User Created → public.hook_before_user_created');
+    expect(hook[0]).toContain(`delete the probe user ${PROBE}`);
+    expect(actions.join('\n')).not.toContain('Sign In / Up');
+  });
+
+  it('a 400 email_address_invalid probe (hook missing, rolled back): Auth Hooks, and no user to delete', async () => {
+    const { actions } = await sweepAuth([
+      ...HEAD, HOOK_MODE, ...missing('400 email_address_invalid'),
+      '     GoTrue rolled the probe user back when the mail step failed: nothing to delete.',
+      ...TAIL,
+    ]);
+    const hook = actions.filter((l) => l.includes('Auth Hooks'));
+    expect(hook).toHaveLength(1);
+    expect(hook[0]).not.toContain('delete the probe user');
+    expect(actions.join('\n')).not.toContain('Sign In / Up');
+  });
+
+  it('a probe the hook did not provably refuse (429): still Auth Hooks', async () => {
+    const { actions } = await sweepAuth([
+      ...HEAD, HOOK_MODE,
+      '   ✗ POST /auth/v1/otp (create_user) answered 429 over_email_send_rate_limit,',
+      '     not 403 "Accounts are created at apex-training.app.". The hook is not provably on.',
+      ...TAIL,
+    ]);
+    expect(actions.filter((l) => l.includes('Auth Hooks'))).toHaveLength(1);
+    expect(actions.join('\n')).not.toContain('Sign In / Up');
+  });
+
+  it('sign-up off and the /signup probe not refused: the Sign In / Up wording as before, and no Auth Hooks line', async () => {
+    const { actions } = await sweepAuth([
+      ...HEAD,
+      '   ✓ disable_signup is true',
+      '   ✗ POST /auth/v1/signup answered 400 validation_failed,',
+      '     not 422 signup_disabled. Sign-up is not provably closed.',
+      ...TAIL,
+    ]);
+    expect(actions).toContain("ACTION production Supabase sign-up is open, or a pinned auth setting drifted — /api/* has no allowlist behind that toggle and docs/ios/app-store.md rests App Review 5.1.1 on invite-only; fix Authentication → Sign In / Up (DEPLOY_MULTI_USER.md step 1.2)");
+    expect(actions.join('\n')).not.toContain('Auth Hooks');
+  });
+
+  it('the hook failing and a pin drifting at once: both lines', async () => {
+    const { actions } = await sweepAuth([
+      ...HEAD, HOOK_MODE, ...missing('400 email_address_invalid'),
+      '   ✗ mailer_autoconfirm is true, pinned at false — invited addresses would be confirmed without the email round-trip',
+      ...TAIL.slice(1),
+    ]);
+    expect(actions.filter((l) => l.includes('Auth Hooks'))).toHaveLength(1);
+    expect(actions.filter((l) => l.includes('Sign In / Up'))).toHaveLength(1);
+  });
+});
