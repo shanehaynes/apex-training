@@ -65,6 +65,7 @@
     "acceptedAt": "<timestamp>"
   },
   "termsCurrent": true,
+  "ageConfirmationRequired": false,
   "onboarding": {
     "dismissedAt": "<timestamp>",
     "applies": true,

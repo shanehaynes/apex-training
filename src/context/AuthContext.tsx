@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabaseClient';
-import { acceptTerms as postAcceptance, ApiError, getJson, patchJson } from '../lib/api';
+import { acceptTerms as postAcceptance, ApiError, getJson, isAgeConfirmationRefusal, patchJson } from '../lib/api';
 import type { AcceptanceStatus } from '../lib/api';
 import { clearCompletedIds } from '../lib/schedule/localCompletion';
 import { loadLocalTipsSeen, removeLocalTipSeen, saveLocalTipSeen } from '../lib/onboarding/tipsStore';
@@ -44,16 +44,6 @@ interface KeyStatusPayload {
   termsCurrent?: boolean;
   /** R16: an account Google created owes the 18+ attestation. Absent when the server could not tell. */
   ageConfirmationRequired?: boolean;
-}
-
-/** The server's refusal of an acceptance without the 18+ attestation (api/_lib/ageConfirmation.ts). */
-function isAgeConfirmationRefusal(err: unknown): boolean {
-  if (!(err instanceof ApiError) || err.status !== 400) return false;
-  try {
-    return (JSON.parse(err.message) as { error?: unknown }).error === 'age-confirmation-required';
-  } catch {
-    return false;
-  }
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {

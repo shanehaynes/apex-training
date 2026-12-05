@@ -29,6 +29,12 @@ const SETTINGS_OK = {
 
 const REFUSAL = { status: 422, body: { code: 422, error_code: 'signup_disabled', msg: 'Signups not allowed for this instance' } };
 
+// The Before User Created hook's refusal as GoTrue v2.196 sends it (probed on
+// the local stack, phase61_signup_hook.sql).
+const HOOK_MESSAGE = 'Accounts are created at apex-training.app.';
+const HOOK_REFUSAL = { status: 403, body: { code: 403, error_code: 'unknown', msg: HOOK_MESSAGE } };
+const SETTINGS_OPEN = { ...SETTINGS_OK, disable_signup: false };
+
 type SignupReply = { status: number; body: unknown };
 
 const servers: Server[] = [];
@@ -46,8 +52,9 @@ function listen(handler: Parameters<typeof createServer>[1]): Promise<string> {
 }
 
 /** A stub project: GoTrue's three endpoints, plus the public origin it points at. */
-async function stubProject(opts: { settings?: unknown; signup?: SignupReply } = {}) {
+async function stubProject(opts: { settings?: unknown; signup?: SignupReply; otp?: SignupReply } = {}) {
   const signupPosts: unknown[] = [];
+  const otpPosts: unknown[] = [];
   const prod = await listen((_req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html>'));
 
   const supabase = await listen((req, res) => {
@@ -77,10 +84,20 @@ async function stubProject(opts: { settings?: unknown; signup?: SignupReply } = 
       });
       return;
     }
+    if (url.pathname === '/auth/v1/otp' && req.method === 'POST') {
+      let raw = '';
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => {
+        otpPosts.push(JSON.parse(raw || '{}'));
+        const reply = opts.otp ?? HOOK_REFUSAL;
+        res.writeHead(reply.status, { 'content-type': 'application/json' }).end(JSON.stringify(reply.body));
+      });
+      return;
+    }
     res.writeHead(404).end();
   });
 
-  return { prod, supabase, signupPosts };
+  return { prod, supabase, signupPosts, otpPosts };
 }
 
 // spawn, not spawnSync: the stubs live in this process, and a synchronous
@@ -113,7 +130,8 @@ describe('auth-redirect-check.sh — sign-up is disabled (#210)', { timeout: SCR
     expect(res.status).toBe(0);
     expect(res.stdout).toContain('✓ disable_signup is true');
     expect(res.stdout).toContain('✓ POST /auth/v1/signup is refused: 422 signup_disabled');
-    expect(res.stdout).toContain('✓ email is the only enabled auth provider');
+    expect(res.stdout).toContain('✓ enabled auth providers (email) are within {email, google}');
+    expect(res.stdout).toContain('✓ anonymous_users is false');
     expect(res.stdout).toContain('sign-up is closed');
 
     // An address (so GoTrue's anonymous-signup path is unreachable) and no
@@ -123,18 +141,6 @@ describe('auth-redirect-check.sh — sign-up is disabled (#210)', { timeout: SCR
     expect(String(body.email)).toMatch(/^apex-signup-probe-.*@example\.invalid$/);
     expect(body).not.toHaveProperty('password');
     expect(body).not.toHaveProperty('phone');
-  });
-
-  it('fails without posting anything when the settings say sign-up is open', async () => {
-    const { prod, supabase, signupPosts } = await stubProject({
-      settings: { ...SETTINGS_OK, disable_signup: false },
-    });
-    const res = await run({ APEX_PROD_URL: prod, APEX_SUPABASE_URL: supabase, APEX_SUPABASE_ANON_KEY: 'anon-test-key' });
-
-    expect(res.status).toBe(1);
-    expect(res.stderr).toContain('ANYONE CAN CREATE AN ACCOUNT');
-    expect(res.stderr).toContain('No signup request was sent');
-    expect(signupPosts).toHaveLength(0);
   });
 
   it('fails loudly if a signup ever completes, and names the user to delete', async () => {
@@ -190,7 +196,7 @@ describe('auth-redirect-check.sh — sign-up is disabled (#210)', { timeout: SCR
     }
   });
 
-  it('fails when a second auth provider — or anonymous sign-in — is enabled', async () => {
+  it('passes with Google enabled, and fails on any provider outside {email, google}', async () => {
     const withGoogle = await stubProject({
       settings: { ...SETTINGS_OK, external: { ...SETTINGS_OK.external, google: true } },
     });
@@ -199,20 +205,36 @@ describe('auth-redirect-check.sh — sign-up is disabled (#210)', { timeout: SCR
       APEX_SUPABASE_URL: withGoogle.supabase,
       APEX_SUPABASE_ANON_KEY: 'anon-test-key',
     });
-    expect(google.status).toBe(1);
-    expect(google.stderr).toContain('enabled auth providers: email google');
+    expect(google.status).toBe(0);
+    expect(google.stdout).toContain('✓ enabled auth providers (email google) are within {email, google}');
 
-    // anonymous_users self-provisions accounts whatever disable_signup says.
-    const anon = await stubProject({
-      settings: { ...SETTINGS_OK, external: { ...SETTINGS_OK.external, anonymous_users: true } },
+    const withApple = await stubProject({
+      settings: { ...SETTINGS_OPEN, external: { ...SETTINGS_OK.external, google: true, apple: true } },
     });
-    const res = await run({
-      APEX_PROD_URL: anon.prod,
-      APEX_SUPABASE_URL: anon.supabase,
+    const apple = await run({
+      APEX_PROD_URL: withApple.prod,
+      APEX_SUPABASE_URL: withApple.supabase,
       APEX_SUPABASE_ANON_KEY: 'anon-test-key',
     });
-    expect(res.status).toBe(1);
-    expect(res.stderr).toContain('anonymous_users');
+    expect(apple.status).toBe(1);
+    expect(apple.stderr).toContain('enabled auth providers: apple email google');
+    expect(apple.stderr).toContain('an unexpected one: apple');
+  });
+
+  it('fails when anonymous sign-in is on, with sign-up off or on', async () => {
+    // anonymous_users self-provisions accounts whatever disable_signup says.
+    for (const settings of [SETTINGS_OK, SETTINGS_OPEN]) {
+      const anon = await stubProject({
+        settings: { ...settings, external: { ...SETTINGS_OK.external, anonymous_users: true } },
+      });
+      const res = await run({
+        APEX_PROD_URL: anon.prod,
+        APEX_SUPABASE_URL: anon.supabase,
+        APEX_SUPABASE_ANON_KEY: 'anon-test-key',
+      });
+      expect(res.status, `disable_signup ${settings.disable_signup}`).toBe(1);
+      expect(res.stderr).toContain('✗ anonymous_users is true');
+    }
   });
 
   it('says so and stays green — not silently green — when it has no anon key', async () => {
@@ -234,6 +256,88 @@ describe('auth-redirect-check.sh — sign-up is disabled (#210)', { timeout: SCR
 
     expect(res.stdout).toContain('not readable with the anon key');
     expect(res.stdout).toMatch(/password minimum length[\s\S]*leaked-password protection, MFA/);
+  });
+});
+
+describe('auth-redirect-check.sh — sign-up on, guarded by the hook (google-passkey-signin R15)', { timeout: SCRIPT_TIMEOUT }, () => {
+  const open = { ...SETTINGS_OPEN, external: { ...SETTINGS_OK.external, google: true } };
+  const env = (p: { prod: string; supabase: string }) => ({
+    APEX_PROD_URL: p.prod, APEX_SUPABASE_URL: p.supabase, APEX_SUPABASE_ANON_KEY: 'anon-test-key',
+  });
+
+  it("passes on the hook's 403, probing /otp with create_user and no password, never /signup", async () => {
+    const project = await stubProject({ settings: open });
+    const res = await run(env(project));
+
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain('· disable_signup is false');
+    expect(res.stdout).toContain(`✓ POST /auth/v1/otp (create_user) is refused by the hook: 403 "${HOOK_MESSAGE}"`);
+    expect(res.stdout).toContain('only Google can create an account');
+    expect(project.signupPosts).toHaveLength(0);
+    expect(project.otpPosts).toHaveLength(1);
+    const body = project.otpPosts[0] as Record<string, unknown>;
+    expect(String(body.email)).toMatch(/^apex-signup-probe-\d+-\d+@example\.invalid$/);
+    expect(body.create_user).toBe(true);
+    expect(body).not.toHaveProperty('password');
+    expect(body).not.toHaveProperty('phone');
+  });
+
+  it('fails on a 403 with any other message', async () => {
+    const project = await stubProject({
+      settings: open,
+      otp: { status: 403, body: { code: 403, error_code: 'unknown', msg: 'Accounts are created elsewhere.' } },
+    });
+    const res = await run(env(project));
+
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('answered 403 unknown');
+    expect(res.stderr).toContain('The hook is not provably on');
+    expect(res.stdout).not.toContain('only Google can create an account');
+  });
+
+  it('fails on a 2xx, says the hook is missing, and names the probe address for deletion', async () => {
+    const project = await stubProject({
+      settings: open,
+      otp: { status: 200, body: { id: '00000000-0000-0000-0000-000000000000' } },
+    });
+    const res = await run(env(project));
+
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('answered 200: the Before User Created hook is MISSING');
+    const probe = String((project.otpPosts[0] as Record<string, unknown>).email);
+    expect(res.stderr).toContain(`ACTION delete the probe user ${probe} in Supabase → Authentication → Users`);
+  });
+
+  it('fails on a rate limit or a server error', async () => {
+    for (const status of [429, 500]) {
+      const project = await stubProject({
+        settings: open,
+        otp: { status, body: { code: status, error_code: status === 429 ? 'over_email_send_rate_limit' : 'unexpected_failure', msg: 'nope' } },
+      });
+      const res = await run(env(project));
+
+      expect(res.status, String(status)).toBe(1);
+      expect(res.stderr).toContain(`answered ${status} `);
+      expect(res.stderr).not.toContain('MISSING');
+    }
+  });
+
+  it('fails when the probe meets a /signup-style password refusal instead of the hook', async () => {
+    // What /signup without a password answers: GoTrue never reached the hook.
+    const project = await stubProject({
+      settings: open,
+      otp: { status: 400, body: { code: 400, error_code: 'validation_failed', msg: 'Signup requires a valid password' } },
+    });
+    const res = await run(env(project));
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('not 403');
+  });
+
+  it('keeps the other pins in this mode', async () => {
+    const project = await stubProject({ settings: { ...open, mailer_autoconfirm: true } });
+    const res = await run(env(project));
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('mailer_autoconfirm is true, pinned at false');
   });
 });
 

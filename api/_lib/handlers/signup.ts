@@ -117,24 +117,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   let createdHere = false;
   if (!existing) {
     const created = await createStampedUser(supabase, email);
-    if (created) {
-      existing = { id: created, confirmed: false };
+    if ('id' in created) {
+      existing = { id: created.id, confirmed: false };
       createdHere = true;
     } else {
       // Any failure may be a racing request that created it first (422
       // email_exists): look again, and take the pending path if it is there.
       existing = await findUser(email);
-      if (!existing || existing === 'error') {
+      if (existing === 'error' || (!existing && created.code !== 'email_exists')) {
         res.status(500).json({ error: 'Sign-up failed — try again later.' });
         return;
       }
+      // GoTrue says the address exists but the search (a substring match,
+      // first 50) did not find it: generate_link, as before the create step,
+      // whose own branches answer an existing user, so the reply is the same.
     }
   }
-  if (existing.confirmed) {
+  if (existing?.confirmed) {
     res.status(200).json({ status: 'pending' });
     return;
   }
-  if (!(await underAddressLimit(supabase, existing.id, res))) return;
+  if (existing && !(await underAddressLimit(supabase, existing.id, res))) return;
 
   const { data, error } = await supabase.auth.admin.generateLink({
     type: 'invite',
@@ -150,6 +153,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(500).json({ error: 'Sign-up failed — try again later.' });
     return;
   }
+  if (!existing && !(await underAddressLimit(supabase, data.user.id, res))) return;
 
   // The 18+ attestation, on record with the account: when, not just that.
   // app_metadata, not generate_link's `data`: GoTrue applies `data` only when
@@ -204,10 +208,10 @@ async function underAddressLimit(supabase: Admin, userId: string, res: VercelRes
 
 /**
  * Creates the address with no password, unconfirmed, and the 18+ stamp in
- * app_metadata from the first moment it exists. Its id, or null on any
- * failure (the caller looks the address up again).
+ * app_metadata from the first moment it exists. Its id, or GoTrue's error
+ * code on any failure (the caller looks the address up again).
  */
-async function createStampedUser(supabase: Admin, email: string): Promise<string | null> {
+async function createStampedUser(supabase: Admin, email: string): Promise<{ id: string } | { code: string | undefined }> {
   const { data, error } = await supabase.auth.admin.createUser({
     email,
     email_confirm: false,
@@ -215,9 +219,9 @@ async function createStampedUser(supabase: Admin, email: string): Promise<string
   });
   if (error || !data?.user) {
     console.error('[signup] createUser failed:', error?.code, error?.message);
-    return null;
+    return { code: error?.code };
   }
-  return data.user.id;
+  return { id: data.user.id };
 }
 
 /**

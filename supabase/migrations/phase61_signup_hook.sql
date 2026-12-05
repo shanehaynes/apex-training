@@ -28,8 +28,11 @@
 -- The display name: handle_new_user() is redefined from its latest body
 -- (phase14_avatars.sql), changing only the name expression. A Google account
 -- arrives with full_name (and name) in raw_user_meta_data; the profile takes
--- it trimmed, at most 80 characters, when it is not blank. Otherwise the
--- email-prefix rule stands, as before. An explicit display_name still wins.
+-- it by PATCH /api/profile's rule, so the stored name is one PATCH would
+-- accept unchanged: JS trim()'s whitespace set stripped from both ends, at
+-- most 80 UTF-16 code units (JS .length), never half a surrogate pair, and
+-- only when something is left. Otherwise the email-prefix rule stands, as
+-- before. An explicit display_name still wins.
 --
 -- Idempotent: create or replace, and grants that can be re-issued.
 
@@ -64,14 +67,43 @@ CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
 AS $$
+DECLARE
+  -- JavaScript's String.prototype.trim set (ECMAScript WhiteSpace and
+  -- LineTerminator): \t \n \v \f \r, space, NBSP, U+1680, U+2000-U+200A,
+  -- U+2028, U+2029, U+202F, U+205F, U+3000 and the BOM.
+  js_space constant text := E'\t\n\u000B\f\r                  　﻿';
+  candidate text;
+  bounded text;
+  ch text;
+  units int;
+  picked text;
 BEGIN
+  -- Google's full_name, else its name: trimmed as JS trims, cut to at most 80
+  -- UTF-16 code units (PATCH /api/profile's .length) without splitting a
+  -- surrogate pair, trimmed again, and only when something is left.
+  FOREACH candidate IN ARRAY ARRAY[NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name'] LOOP
+    candidate := btrim(coalesce(candidate, ''), js_space);
+    bounded := '';
+    units := 0;
+    FOR i IN 1..least(char_length(candidate), 80) LOOP
+      ch := substr(candidate, i, 1);
+      units := units + CASE WHEN ascii(ch) > 65535 THEN 2 ELSE 1 END;
+      EXIT WHEN units > 80;
+      bounded := bounded || ch;
+    END LOOP;
+    bounded := btrim(bounded, js_space);
+    IF bounded <> '' THEN
+      picked := bounded;
+      EXIT;
+    END IF;
+  END LOOP;
+
   INSERT INTO public.profiles (id, display_name, avatar_key)
   VALUES (
     NEW.id,
     COALESCE(
       NEW.raw_user_meta_data->>'display_name',
-      NULLIF(btrim(left(btrim(NEW.raw_user_meta_data->>'full_name', E' \t\r\n'), 80), E' \t\r\n'), ''),
-      NULLIF(btrim(left(btrim(NEW.raw_user_meta_data->>'name', E' \t\r\n'), 80), E' \t\r\n'), ''),
+      picked,
       split_part(NEW.email, '@', 1)
     ),
     (ARRAY[
@@ -87,4 +119,4 @@ BEGIN
 END
 $$;
 
-insert into public.migration_ledger (name, fingerprint) values ('phase61_signup_hook', '9bdd47b0b0f6ddc3') on conflict do nothing;
+insert into public.migration_ledger (name, fingerprint) values ('phase61_signup_hook', '2cd394eb8e631f13') on conflict do nothing;

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prove Supabase's auth redirects still point at the PUBLIC production domain,
-# and that production still refuses new sign-ups.
+# and that production still refuses every new sign-up but Google's.
 #
 # WHY THIS EXISTS
 # Every invite, password-reset and confirmation link GoTrue mails is built from
@@ -17,8 +17,10 @@
 # on the allow-list either.
 #
 # "Allow new users to sign up" is the same kind of field — dashboard-only, with
-# nothing in the repo able to see it — and docs/ios/app-store.md rests App
-# Review guideline 5.1.1 on it being off. Check 4 reads it back.
+# nothing in the repo able to see it. Check 4 reads it back. Off, it is the
+# whole guard. On (so Google can create accounts, docs/specs/google-passkey-
+# signin R15), the guard is the Before User Created hook, which the settings
+# document does not expose, so check 4 asks the endpoint instead.
 #
 #   scripts/auth-redirect-check.sh
 #
@@ -30,11 +32,13 @@
 # probe token is deliberately bogus — GoTrue answers a bad token by redirecting
 # to the origin it *would* have used with `#error=otp_expired`, which is
 # precisely the configuration we want to read back, and burns no real link.
-# Check 4 needs the anon key, the one that ships in every page load, and never
-# completes a signup.
+# Check 4 needs the anon key, the one that ships in every page load. With
+# sign-up off it never completes a signup. With sign-up on, its /otp probe
+# creates nothing while the hook is on; if the hook is already missing, it
+# leaves one unconfirmed user at an .invalid address, and says so (4b').
 #
 # Exit codes: 0 configured correctly, 1 misconfigured (redirects off the public
-# domain, or sign-up open), 2 could not reach the project at all (paused,
+# domain, or sign-up open without the hook), 2 could not reach the project at all (paused,
 # offline, DNS). Callers that run unattended — scripts/supervisor-report.sh —
 # must treat 2 as "skipped", not as an ACTION: a Supabase outage is not a
 # configuration drift. That is also why this is not in CI, which has to stay
@@ -84,6 +88,9 @@ verify_location() {
 
 failed=0
 signup_verified=1   # cleared by check 4 when it cannot look (see there)
+signup_mode=closed  # "hook" when sign-ups are on and the hook is the guard
+# The Before User Created hook's refusal, word for word (phase61_signup_hook.sql).
+hook_message="Accounts are created at apex-training.app."
 echo "── Supabase auth redirect configuration"
 echo "   project:  $supabase"
 echo "   expected: $prod"
@@ -246,9 +253,9 @@ enabled_providers() {
 
 signup_disabled_check() {
   echo
-  echo "── production sign-up (the App Review notes claim invite-only)"
+  echo "── production sign-up (closed, or open to Google alone behind the hook)"
 
-  local key settings probe_email res code body error_code msg providers pin want why got
+  local key settings probe_email res code body error_code msg providers extra p pin want why got
 
   key=$(anon_key_for_project)
   if [ -z "$key" ]; then
@@ -267,52 +274,85 @@ signup_disabled_check() {
     return
   fi
 
-  # 4a. The toggle as GoTrue reports it. This is also the gate on the POST
-  #     below: we only send a signup request to a project that has already said
-  #     it refuses them.
+  # 4a. The toggle as GoTrue reports it. With sign-up off, that is the whole
+  #     guard, and the POST below is only sent to a project that has already
+  #     said it refuses them.
   if [ "$got" = true ]; then
     echo "   ✓ disable_signup is true"
-  else
-    echo "   ✗ disable_signup is false — ANYONE CAN CREATE AN ACCOUNT on $supabase" >&2
-    echo "     docs/ios/app-store.md tells Apple the app is invite-only (guideline 5.1.1)," >&2
-    echo "     /api/* has no allowlist, and handle_new_user() provisions a profile for every" >&2
-    echo "     new auth.users row. Supabase → Authentication → Sign In / Up → turn OFF" >&2
-    echo "     \"Allow new users to sign up\" (DEPLOY_MULTI_USER.md step 1.2)." >&2
-    echo "     No signup request was sent: this check never completes a signup." >&2
-    failed=1
-    return
-  fi
 
-  # 4b. The endpoint itself, because the settings document is only a claim
-  #     about the endpoint, and the endpoint is what a stranger actually meets.
-  #     GoTrue refuses a disabled instance before it parses the body, so the
-  #     probe body carries an address — which keeps the no-email-and-no-phone
-  #     path, the one that creates an *anonymous* user, unreachable — and no
-  #     password, so it cannot complete a signup even against an instance whose
-  #     toggle is off. Belt (4a), braces (no password), and an address that
-  #     cannot resolve.
-  probe_email="apex-signup-probe-$(date -u +%s)-$$@example.invalid"
-  res=$(curl -s -w $'\n%{http_code}' --max-time 15 -X POST \
-    -H "apikey: $key" -H 'Content-Type: application/json' \
-    -d "{\"email\":\"$probe_email\"}" "$supabase/auth/v1/signup" 2>/dev/null)
-  code=${res##*$'\n'}
-  body=${res%$'\n'*}
-  error_code=$(printf '%s' "$body" | json_at error_code)
-  msg=$(printf '%s' "$body" | json_at msg)
+    # 4b. The endpoint itself, because the settings document is only a claim
+    #     about the endpoint, and the endpoint is what a stranger actually
+    #     meets. GoTrue refuses a disabled instance before it parses the body,
+    #     so the probe body carries an address — which keeps the
+    #     no-email-and-no-phone path, the one that creates an *anonymous* user,
+    #     unreachable — and no password, so it cannot complete a signup even
+    #     against an instance whose toggle is off. Belt (4a), braces (no
+    #     password), and an address that cannot resolve.
+    probe_email="apex-signup-probe-$(date -u +%s)-$$@example.invalid"
+    res=$(curl -s -w $'\n%{http_code}' --max-time 15 -X POST \
+      -H "apikey: $key" -H 'Content-Type: application/json' \
+      -d "{\"email\":\"$probe_email\"}" "$supabase/auth/v1/signup" 2>/dev/null)
+    code=${res##*$'\n'}
+    body=${res%$'\n'*}
+    error_code=$(printf '%s' "$body" | json_at error_code)
+    msg=$(printf '%s' "$body" | json_at msg)
 
-  # error_code is the modern field; older GoTrue sends the message only.
-  if [ "$code" = 422 ] && { [ "$error_code" = signup_disabled ] || [ "${msg#Signups not allowed}" != "$msg" ]; }; then
-    echo "   ✓ POST /auth/v1/signup is refused: 422 ${error_code:-signup_disabled}"
-  elif [ -n "$(printf '%s' "$body" | json_at id)" ] || [ -n "$(printf '%s' "$body" | json_at access_token)" ]; then
-    # Unreachable by construction — 4a gates it and the body has no password —
-    # so if it ever fires, say exactly what to do about it.
-    echo "   ✗ POST /auth/v1/signup CREATED SOMETHING ($code) for $probe_email" >&2
-    echo "     Delete that user in Supabase → Authentication → Users, then turn sign-up off." >&2
-    failed=1
+    # error_code is the modern field; older GoTrue sends the message only.
+    if [ "$code" = 422 ] && { [ "$error_code" = signup_disabled ] || [ "${msg#Signups not allowed}" != "$msg" ]; }; then
+      echo "   ✓ POST /auth/v1/signup is refused: 422 ${error_code:-signup_disabled}"
+    elif [ -n "$(printf '%s' "$body" | json_at id)" ] || [ -n "$(printf '%s' "$body" | json_at access_token)" ]; then
+      # Unreachable by construction — 4a gates it and the body has no
+      # password — so if it ever fires, say exactly what to do about it.
+      echo "   ✗ POST /auth/v1/signup CREATED SOMETHING ($code) for $probe_email" >&2
+      echo "     Delete that user in Supabase → Authentication → Users, then turn sign-up off." >&2
+      failed=1
+    else
+      echo "   ✗ POST /auth/v1/signup answered $code ${error_code:-${msg:-with no error code}}," >&2
+      echo "     not 422 signup_disabled. Sign-up is not provably closed." >&2
+      failed=1
+    fi
   else
-    echo "   ✗ POST /auth/v1/signup answered $code ${error_code:-${msg:-with no error code}}," >&2
-    echo "     not 422 signup_disabled. Sign-up is not provably closed." >&2
-    failed=1
+    # 4a'. Sign-ups on, so Google can create accounts
+    #      (docs/specs/google-passkey-signin, R15). Then the guard is GoTrue's
+    #      Before User Created hook (phase61_signup_hook.sql), which refuses
+    #      every creation but a Google one, and GET /auth/v1/settings does not
+    #      expose hooks. So the endpoint is asked.
+    signup_mode=hook
+    echo "   · disable_signup is false: sign-ups are on, so the Before User Created hook is the guard"
+
+    # 4b'. POST /otp with create_user, not /signup. GoTrue validates a
+    #      /signup password before it calls the hook (signup.go:
+    #      validateSignupParams, then triggerBeforeUserCreated), so a probe
+    #      with no password gets 400 "Signup requires a valid password" and
+    #      never reaches the hook, while one with a password would hold a
+    #      password for an account the probe might create. /otp takes no
+    #      password and reaches the hook. The residual cost: if the hook is
+    #      already missing, GoTrue creates an unconfirmed user for this
+    #      .invalid address (and mails a link nobody receives), which nobody
+    #      can sign in to; the failure below names it for deletion. With the
+    #      hook on, nothing is created and nothing is mailed.
+    probe_email="apex-signup-probe-$(date -u +%s)-$$@example.invalid"
+    res=$(curl -s -w $'\n%{http_code}' --max-time 15 -X POST \
+      -H "apikey: $key" -H 'Content-Type: application/json' \
+      -d "{\"email\":\"$probe_email\",\"create_user\":true}" "$supabase/auth/v1/otp" 2>/dev/null)
+    code=${res##*$'\n'}
+    body=${res%$'\n'*}
+    error_code=$(printf '%s' "$body" | json_at error_code)
+    msg=$(printf '%s' "$body" | json_at msg)
+
+    if [ "$code" = 403 ] && [ "$msg" = "$hook_message" ]; then
+      echo "   ✓ POST /auth/v1/otp (create_user) is refused by the hook: 403 \"$hook_message\""
+    elif [ "${code#2}" != "$code" ]; then
+      echo "   ✗ POST /auth/v1/otp (create_user) answered $code: the Before User Created hook is MISSING" >&2
+      echo "     and anyone can create an account. Supabase → Authentication → Auth Hooks →" >&2
+      echo "     Before User Created → public.hook_before_user_created (DEPLOY_MULTI_USER.md §7)." >&2
+      echo "ACTION delete the probe user $probe_email in Supabase → Authentication → Users" >&2
+      failed=1
+    else
+      echo "   ✗ POST /auth/v1/otp (create_user) answered $code ${error_code:-${msg:-with no error code}}," >&2
+      echo "     not 403 \"$hook_message\". The hook is not provably on." >&2
+      failed=1
+    fi
   fi
 
   # 4c. The rest of what this endpoint exposes, pinned because there is no
@@ -341,15 +381,33 @@ PINS
   got=$(printf '%s' "$settings" | json_at passkeys_enabled)
   echo "   · passkeys_enabled is ${got:-unreadable} (information: a passkey cannot create an account)"
 
-  # 4d. Every enabled provider is a door, and `anonymous_users` is a sign-*up*
-  #     door that ignores disable_signup entirely. Exactly one is expected.
+  # 4d. Every enabled provider is a door. Email (the password sign-in every
+  #     client uses) and Google (docs/specs/google-passkey-signin) are the
+  #     ones Apex means to have; any other one is a door nobody reviewed.
   providers=$(printf '%s' "$settings" | enabled_providers)
-  if [ "$providers" = email ]; then
-    echo "   ✓ email is the only enabled auth provider"
+  extra=""
+  for p in $providers; do
+    case "$p" in
+      email|google|anonymous_users) ;;
+      *) extra="$extra $p" ;;
+    esac
+  done
+  if [ -z "$extra" ]; then
+    echo "   ✓ enabled auth providers (${providers:-none}) are within {email, google}"
   else
-    echo "   ✗ enabled auth providers: ${providers:-none} — expected exactly \"email\"" >&2
-    echo "     anonymous_users self-provisions accounts regardless of disable_signup; an" >&2
-    echo "     OAuth provider is a second door into an invite-only app." >&2
+    echo "   ✗ enabled auth providers: $providers — expected a subset of {email, google}" >&2
+    echo "     an unexpected one:$extra. Each OAuth provider is a door into Apex." >&2
+    failed=1
+  fi
+
+  # 4e. anonymous_users is a sign-*up* door that ignores disable_signup
+  #     entirely, so it is named on its own, whatever 4d says.
+  got=$(printf '%s' "$settings" | json_at external.anonymous_users)
+  if [ "$got" = false ]; then
+    echo "   ✓ anonymous_users is false"
+  else
+    echo "   ✗ anonymous_users is ${got:-unreadable} — anonymous sign-in self-provisions accounts" >&2
+    echo "     regardless of disable_signup. Supabase → Authentication → Sign In / Up." >&2
     failed=1
   fi
 
@@ -372,7 +430,9 @@ if [ "$failed" -ne 0 ]; then
   echo "── FAILED: auth links do not lead to the public app, or sign-up is open (see DEPLOY_MULTI_USER.md)" >&2
   exit 1
 fi
-if [ "$signup_verified" -eq 1 ]; then
+if [ "$signup_verified" -eq 1 ] && [ "$signup_mode" = hook ]; then
+  echo "── auth redirects lead to $prod, and only Google can create an account (the hook refuses the rest)"
+elif [ "$signup_verified" -eq 1 ]; then
   echo "── auth redirects lead to $prod, and sign-up is closed"
 else
   echo "── auth redirects lead to $prod (sign-up NOT verified — see above)"

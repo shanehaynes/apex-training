@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyRound } from 'lucide-react';
 import { useAuth } from '../../context/auth';
+import { takeGoogleStart } from '../../lib/auth/googleReturn';
 import '../../styles/auth-providers.css';
 
 // The sign-in options that are not the email form: an "or" divider, then one
@@ -44,6 +45,22 @@ export default function ProviderButtons({ mode }: Props) {
   const { authSettings, passkeysOffered, signInWithPasskey, signInWithGoogle } = useAuth();
   const [busy, setBusy] = useState<'passkey' | 'google' | null>(null);
   const [error, setError] = useState<{ from: 'passkey' | 'google'; text: string } | null>(null);
+
+  // Back from Google's page restores this one from the back/forward cache,
+  // state and all: the Google button would stay busy and both buttons
+  // disabled. Nothing happened, so the card goes back to rest, and the tab's
+  // Google-start mark goes too, or a later bare refusal would read as a
+  // Google cancel (googleReturn.ts).
+  useEffect(() => {
+    if (busy !== 'google') return;
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      takeGoogleStart();
+      setBusy(null);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, [busy]);
 
   const showPasskey = mode === 'signIn' && passkeysOffered;
   const showGoogle = authSettings.google && (mode === 'signIn' || authSettings.signupOpen);

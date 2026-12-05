@@ -10,7 +10,8 @@ import { sendAccountEmail } from '../_lib/mailer';
 // with no password and the 18+ stamp set at creation, and only then invites
 // it. A pending address keeps its old path. Any createUser failure looks the
 // address up again: a racing request that created it means the pending path;
-// nothing there means a 500.
+// nothing there means a 500, unless GoTrue said email_exists: then generate_link
+// answers, as it did before the create step (the reply stays indistinguishable).
 
 vi.mock('../_lib/supabaseAdmin.js', () => ({ getSupabaseAdmin: vi.fn() }));
 vi.mock('../_lib/mailer.js', () => ({ sendAccountEmail: vi.fn(async () => undefined) }));
@@ -24,6 +25,7 @@ interface State {
   /** What each successive admin user search returns. */
   lookups: User[][];
   createError?: { code: string; message: string; status?: number } | null;
+  generateError?: { code: string; message: string } | null;
   calls: string[];
   creates: Record<string, unknown>[];
   generates: Record<string, unknown>[];
@@ -56,6 +58,7 @@ function makeAdmin(state: State) {
         generateLink: async (params: Record<string, unknown>) => {
           state.calls.push('generateLink');
           state.generates.push(params);
+          if (state.generateError) return { data: null, error: state.generateError };
           const pending = state.lookups.flat().find(u => !u.email_confirmed_at);
           return {
             data: { user: { id: pending?.id ?? 'new-1' }, properties: { action_link: 'https://x.supabase.co/auth/v1/verify?token=t' } },
@@ -171,6 +174,32 @@ describe('/api/signup — create, then invite (R15)', () => {
     expect(out.body).toEqual({ status: 'pending' });
     expect(state.generates).toHaveLength(0);
     expect(mockedSend).not.toHaveBeenCalled();
+  });
+
+  it('a 422 the search cannot find falls through to generate_link, and mails nothing when it says the address exists', async () => {
+    // GoTrue knows the address, but the admin search (a substring match, the
+    // first 50) misses it: the reply must match every other existing address.
+    state.createError = { code: 'email_exists', message: 'exists', status: 422 };
+    state.generateError = { code: 'email_exists', message: 'A user with this email address has already been registered' };
+    state.lookups = [[], []];
+    const { res, out } = makeRes();
+    await handler(req(GOOD), res);
+    expect(out.status).toBe(200);
+    expect(out.body).toEqual({ status: 'pending' });
+    expect(state.calls).toEqual(['lookup', 'createUser', 'lookup', 'generateLink']);
+    expect(state.stamps).toHaveLength(0);
+    expect(mockedSend).not.toHaveBeenCalled();
+  });
+
+  it('a 422 the search cannot find, whose invite generate_link does make, is metered and stamped as before', async () => {
+    state.createError = { code: 'email_exists', message: 'exists', status: 422 };
+    state.lookups = [[], []];
+    const { res, out } = makeRes();
+    await handler(req(GOOD), res);
+    expect(out.status).toBe(200);
+    expect(state.calls).toEqual(['lookup', 'createUser', 'lookup', 'generateLink', 'bump', 'updateUserById']);
+    expect(state.bumps).toEqual(['new-1']);
+    expect(mockedSend).toHaveBeenCalledOnce();
   });
 
   it('answers 500, and invites nobody, when the create fails and the address is still not there', async () => {

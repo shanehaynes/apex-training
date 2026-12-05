@@ -134,6 +134,32 @@ test.describe('continue with Google', () => {
     expect(new URL(page.url()).search).toBe('');
   });
 
+  // Back from Google's page restores the card from the back/forward cache,
+  // state and all. Playwright's Chromium does not restore from that cache
+  // (a goBack() reloads: a marker set on the page is gone afterwards), so the
+  // page is kept by answering the authorize navigation 204 (the browser stays
+  // put, as it does on any 204), and the test delivers what a restore
+  // delivers: a pageshow with persisted set.
+  test('Back from Google\'s page leaves the card usable, and forgets the Google start', async ({ page }) => {
+    await routeSettings(page, { google: true, signupOpen: true });
+    let asked = 0;
+    await page.route('**/auth/v1/authorize**', route => { asked += 1; return route.fulfill({ status: 204 }); });
+    await page.goto('/');
+    await expect(googleButton(page)).toBeEnabled({ timeout: 20000 });
+    await page.evaluate(() => { (window as unknown as { __beforeGoogle?: boolean }).__beforeGoogle = true; });
+    await googleButton(page).click();
+    await expect.poll(() => asked, { timeout: 20000 }).toBe(1);
+    // The state Back would restore: busy, and the tab marked as gone to Google.
+    await expect(googleButton(page)).toBeDisabled();
+    expect(await page.evaluate(() => sessionStorage.getItem('apex:google-signin-started'))).toBe('1');
+
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    expect(await page.evaluate(() => (window as unknown as { __beforeGoogle?: boolean }).__beforeGoogle),
+      'the same document, not a reload').toBe(true);
+    await expect(googleButton(page)).toBeEnabled();
+    expect(await page.evaluate(() => sessionStorage.getItem('apex:google-signin-started'))).toBeNull();
+  });
+
   test('a declined Google consent screen comes back to its own sentence', async ({ page }) => {
     await routeSettings(page, { google: true, signupOpen: true });
     // GoTrue's shape for Google's error=access_denied: no code, no description.
@@ -157,6 +183,54 @@ test.describe('continue with Google', () => {
     const banner = page.getByTestId('auth-link-error');
     await expect(banner).toContainText('No Apex account uses that Google address', { timeout: 20000 });
     await expect(banner).not.toContainText('expired');
+  });
+});
+
+// R19: with the hook on, anything that reaches GoTrue's public /signup gets
+// the hook's 403. The card's Create account (no Turnstile key in the mock
+// build, so AuthContext.signUp calls supabase.auth.signUp) reads it as the
+// invitation sentence, never GoTrue's wording.
+test.describe('Create account against the Before User Created hook', () => {
+  test.use({ sessionSeed: false, freshProfile: false });
+
+  test.beforeEach(() => {
+    test.skip(!supabaseRef(), 'offline mode has no auth gate');
+  });
+
+  test('the hook\'s 403 from /auth/v1/signup reads as the invitation sentence', async ({ page, consoleErrors }) => {
+    const log = recordConsole(page);
+    await routeSettings(page, { google: true, signupOpen: true });
+    const posted: unknown[] = [];
+    await page.route('**/auth/v1/signup**', async route => {
+      if (route.request().method() === 'OPTIONS') return route.fallback();
+      posted.push(route.request().postDataJSON());
+      // GoTrue v2.196's body for the hook's refusal (probed on the local stack).
+      await route.fulfill({
+        status: 403, headers: CORS, contentType: 'application/json',
+        body: JSON.stringify({ code: 403, error_code: 'unknown', msg: 'Accounts are created at apex-training.app.' }),
+      });
+    });
+    await page.goto('/');
+    await expect(page.locator('.auth-card')).toBeVisible({ timeout: 20000 });
+    await toCreate(page);
+    await page.locator('input[name="email"]').fill('someone@example.com');
+    await page.locator('input[name="password"]').fill('a-long-enough-password');
+    await page.locator('#accept-legal-signup').check();
+    await page.locator('.auth-submit').click();
+
+    await expect(page.locator('.auth-card .auth-error'))
+      .toHaveText('Accounts are created by invitation — check your inbox for an invite link.');
+    await expect(page.locator('.auth-card')).not.toContainText('apex-training.app.');
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({ email: 'someone@example.com' });
+
+    // The routed 403 is the one console error this test may leave.
+    const expected = log.filter(e => /status of 403\b/.test(e.text)
+      && new URL(e.url, 'http://x').pathname === '/auth/v1/signup');
+    expect(expected, 'exactly one 403 from /auth/v1/signup').toHaveLength(1);
+    const at = consoleErrors.indexOf(expected[0].text);
+    expect(at, 'the fixture saw that 403').toBeGreaterThanOrEqual(0);
+    consoleErrors.splice(at, 1);
   });
 });
 
@@ -237,6 +311,20 @@ test.describe('the terms gate asks an account Google created for 18+', () => {
     ));
     await page.goto('/');
     await expect(page.locator('#terms-gate-title')).toBeVisible({ timeout: 20000 });
+    // Every toast message the app raises from here on, read off its bus.
+    const raised: string[] = [];
+    await page.exposeFunction('__recordToast', (m: string) => { raised.push(m); });
+    await page.evaluate(async () => {
+      const bus = await import(/* @vite-ignore */ '/src/lib/notify.ts' as string) as typeof import('../../src/lib/notify');
+      const seen = new Set<number>();
+      bus.subscribe(() => {
+        for (const t of bus.getToasts()) {
+          if (seen.has(t.id)) continue;
+          seen.add(t.id);
+          (window as unknown as { __recordToast(m: string): void }).__recordToast(t.message);
+        }
+      });
+    });
     const age = page.locator('#confirm-age-gate');
     const accept = page.locator('.welcome__action');
     await expect(age).toHaveCount(0);
@@ -253,11 +341,24 @@ test.describe('the terms gate asks an account Google created for 18+', () => {
     await expect(page.locator('#terms-gate-title')).toHaveCount(0, { timeout: 20000 });
     expect(posted).toEqual([null, { ageConfirmed: true }]);
 
-    // The stubbed 400 is the one console error this test may leave.
-    const excused = new Set(log
-      .filter(e => /status of 400\b/.test(e.text) && e.url.includes('/api/terms-acceptance'))
-      .map(e => e.text));
-    expect(consoleErrors.filter(e => !excused.has(e))).toEqual([]);
-    consoleErrors.length = 0;
+    // The gate's own sentence was the whole answer: no "Recording acceptance
+    // failed" toast on top of it. Toasts sit on a module-level bus that only
+    // the app shell renders (a toast raised under the gate shows once the
+    // shell mounts, if its 5 s are not up), so the bus itself is asked: the
+    // dev server's copy of src/lib/notify.ts is the app's own module instance.
+    expect(raised, 'no toast at any point').toEqual([]);
+    await expect(page.locator('.top-nav__avatar')).toBeVisible({ timeout: 20000 });
+    await expect(page.locator('.toast')).toHaveCount(0);
+
+    // The stubbed 400 is the one console error this test may leave: exactly
+    // one, from POST /api/terms-acceptance. Only that one entry is taken out
+    // of the fixture's list, so any other error (a 400 from anywhere else
+    // reads the same) still fails the run.
+    const expected = log.filter(e => /status of 400\b/.test(e.text)
+      && new URL(e.url, 'http://x').pathname === '/api/terms-acceptance');
+    expect(expected, 'exactly one 400 from /api/terms-acceptance').toHaveLength(1);
+    const at = consoleErrors.indexOf(expected[0].text);
+    expect(at, 'the fixture saw that 400').toBeGreaterThanOrEqual(0);
+    consoleErrors.splice(at, 1);
   });
 });
