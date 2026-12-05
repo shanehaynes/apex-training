@@ -173,7 +173,7 @@ Delivers: R14, R15, R16, R17, R18, R19
   - an `access_denied` landing showing its sentence
 
   `npm run agent:check` is green.
-- [ ] The `reviewer` agent finds no Article V surface in the diff.
+- [x] The `reviewer` agent finds no Article V surface in the diff (R20: PASS in both M3 reviews, 2026-12-05).
 
 ## Rollout (Shane, production, in this order)
 1. **Passkeys (before the M2 build is archived).** Dashboard → Authentication → Passkeys: enable; RP display name `Apex`; RP ID `apex-training.app`; origins `https://apex-training.app`. Then confirm that `GET https://<ref>.supabase.co/auth/v1/settings` shows `"passkeys_enabled": true`. A privacy version that covers passkeys must be live first.
