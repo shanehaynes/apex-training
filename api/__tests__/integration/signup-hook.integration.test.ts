@@ -157,6 +157,30 @@ describe.skipIf(!RUN)('the Before User Created hook, local stack', () => {
     expect(userCount(email)).toBe('0');
   });
 
+  // DEPLOY_MULTI_USER.md §7 step 5, the pre-flip proof, in the documented
+  // shape: a raw service-role POST to generate_link, an invite for a new
+  // .invalid address. Production runs it with sign-ups still off; the local
+  // stack has them on (beforeAll), which generate_link ignores either way
+  // (mail.go never checks DisableSignup for an invite), so this is the same
+  // path production takes.
+  it('refuses the pre-flip probe (service-role generate_link invite, new .invalid address) with the hook\'s 403', async () => {
+    const email = `apex-hook-probe-${Date.now()}@example.invalid`;
+    try {
+      const res = await fetch(`${env.url}/auth/v1/admin/generate_link`, {
+        method: 'POST',
+        headers: { apikey: env.serviceKey, authorization: `Bearer ${env.serviceKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'invite', email }),
+      });
+      const body = await res.json() as { msg?: string };
+      expect(res.status).toBe(403);
+      expect(body.msg).toBe(HOOK_MESSAGE);
+      expect(userCount(email)).toBe('0');
+    } finally {
+      // Outside the itest- prefix the sweep clears, so cleaned here if it ever got through.
+      sql(`DELETE FROM auth.users WHERE email = '${email}'`);
+    }
+  });
+
   it('/api/signup still creates the account, stamped, then invites it', async () => {
     const email = address('api');
     process.env.TURNSTILE_SECRET_KEY = TURNSTILE_TEST_SECRET;

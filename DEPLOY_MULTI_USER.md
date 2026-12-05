@@ -180,22 +180,44 @@ In this order (reversed, there is a window where `/signup` is open):
    `"passkeys_enabled": true`.
 2. **Google**:
    1. Publish the privacy text that covers Google sign-in (draft in the plan's Rollout).
-   2. Merge the M3 PR and wait for the deploy.
-   3. Apply `phase61_signup_hook.sql` (`node scripts/prod-schema-check.mjs` before and after).
+   2. Apply `phase61_signup_hook.sql` (`node scripts/prod-schema-check.mjs`
+      before and after). This comes before the merge: the babysitter holds a
+      migration PR until production already has its migration (DDL first,
+      then the merge). It is safe ahead of the code: the hook does nothing
+      until step 4 attaches it, and the trigger's name rule touches only
+      users created from now on.
+   3. Add `shipit` to the M3 PR; the babysitter merges it. Wait for the deploy.
    4. Authentication → Auth Hooks → Before User Created → Postgres function
       `public.hook_before_user_created`.
-   5. From a shell, send the probe the nightly will send (it sends it only
-      once sign-ups are on, so by hand here): `POST /auth/v1/otp` with the
-      anon key and `{"email":"apex-signup-probe-<ts>@example.invalid","create_user":true}`,
-      no password. It must get 403 `Accounts are created at apex-training.app.`
-      (`/otp`, not `/signup`: GoTrue checks a `/signup` password before it
-      runs the hook.)
+   5. Prove the hook answers while sign-ups are still **off**. The nightly's
+      `/otp` probe cannot do it yet: with sign-ups off GoTrue answers it 422
+      `signup_disabled` before the hook runs. An admin invite for a new
+      address reaches the hook whatever the toggle says. From a shell, with
+      the **service-role** key (Project Settings → API; never commit it or
+      paste it anywhere else):
+
+      ```bash
+      curl -s -w '\n%{http_code}\n' -X POST "https://<ref>.supabase.co/auth/v1/admin/generate_link" \
+        -H "apikey: $SERVICE_KEY" -H "Authorization: Bearer $SERVICE_KEY" \
+        -H 'Content-Type: application/json' \
+        -d "{\"type\":\"invite\",\"email\":\"apex-hook-probe-$(date -u +%s)@example.invalid\"}"
+      ```
+
+      Success is `403` with `"msg":"Accounts are created at apex-training.app."`:
+      the hook refused, and nothing was created or mailed (generate_link
+      mails nothing in any case). Anything else is a failure. If it answers
+      `200` with a user and an `action_link`, the hook is **not attached** and
+      the probe created a user: delete it by its address in Authentication →
+      Users, attach the hook (step 4), and repeat this step. Do not go on to
+      step 6 until it answers 403.
    6. Turn **on** "Allow new users to sign up", then run
-      `scripts/auth-redirect-check.sh`. Check 4 now sends that same `/otp`
-      probe and passes only on the hook's exact 403, so the nightly stays
-      green. If the hook is ever missing, the probe creates one unconfirmed
-      user at its `.invalid` address, and the check fails and names it for
-      deletion (Authentication → Users).
+      `scripts/auth-redirect-check.sh`. This is the post-flip proof: check 4
+      now sends the nightly's `/otp` probe (`create_user: true`, no password,
+      an `.invalid` address) and passes only on the hook's exact 403, so the
+      nightly stays green. If the hook is ever missing, the probe gets past
+      it: the check fails saying the hook is MISSING, with the fix (step 4),
+      and if GoTrue answered 2xx it also names the one unconfirmed `.invalid`
+      user it created, for deletion (Authentication → Users).
    7. Google Cloud → OAuth client, type Web: origin `https://apex-training.app`,
       redirect `https://<ref>.supabase.co/auth/v1/callback`.
    8. Enable the Google provider in Supabase with that client.
