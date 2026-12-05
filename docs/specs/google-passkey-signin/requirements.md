@@ -118,12 +118,17 @@ password stay, and nothing new is required to log a first workout.
     which the hook does not see, with `app_metadata.age_confirmed_at` set at
     creation, and then generates the invite.
   - `scripts/auth-redirect-check.sh` proves the guard in production every
-    night. Either sign-up is disabled, or a probe `POST /auth/v1/signup` gets
-    the hook's 403. Enabled providers must be a subset of {email, google}, and
-    anonymous sign-in must be off.
+    night. Either sign-up is disabled (and a probe `POST /auth/v1/signup` gets
+    422 `signup_disabled`, as before), or a probe `POST /auth/v1/otp` with
+    `create_user: true`, an `.invalid` address and no password gets the hook's
+    403 with its exact message. Anything else fails, and a 2xx also names the
+    probe address for deletion. `/otp`, not `/signup`, because GoTrue checks a
+    `/signup` password before it runs the hook. Enabled providers must be a
+    subset of {email, google}, and anonymous sign-in must be off.
 - **R16** An account Google created cannot clear the terms gate without the 18+
-  attestation. "Google-born" means no `app_metadata.age_confirmed_at` and no
-  `invited_at`.
+  attestation. "Google-born" means no `app_metadata.age_confirmed_at`, no
+  `invited_at`, and a Google identity on the account (in `identities` or
+  `app_metadata.providers`).
   - `GET /api/profile` reports `ageConfirmationRequired: true` for such an
     account.
   - The web `TermsGate` then shows the same 18+ box sign-up uses, unticked, and
@@ -141,7 +146,9 @@ password stay, and nothing new is required to log a first workout.
 - **R18** A new Google account's display name is Google's `full_name` (or
   `name`), trimmed, at most 80 characters, and only when it is non-blank.
   Otherwise the existing email-prefix rule applies. These are the same rules
-  `PATCH /api/profile` enforces.
+  `PATCH /api/profile` enforces, measured as it measures them: JavaScript's
+  `trim()` whitespace set, and 80 UTF-16 code units, never half a surrogate
+  pair.
 - **R19** Local development keeps a working Create account path with the hook
   on. That path is `/api/signup` with Cloudflare's published Turnstile test
   keys (documented), and the hook's refusal reads as plain words if anything

@@ -71,7 +71,7 @@ DECLARE
   -- JavaScript's String.prototype.trim set (ECMAScript WhiteSpace and
   -- LineTerminator): \t \n \v \f \r, space, NBSP, U+1680, U+2000-U+200A,
   -- U+2028, U+2029, U+202F, U+205F, U+3000 and the BOM.
-  js_space constant text := E'\t\n\u000B\f\r                  　﻿';
+  js_space constant text := E'\t\n\u000B\f\r \u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF';
   candidate text;
   bounded text;
   ch text;
@@ -119,4 +119,4 @@ BEGIN
 END
 $$;
 
-insert into public.migration_ledger (name, fingerprint) values ('phase61_signup_hook', '2cd394eb8e631f13') on conflict do nothing;
+insert into public.migration_ledger (name, fingerprint) values ('phase61_signup_hook', 'f64e9dd998318e63') on conflict do nothing;

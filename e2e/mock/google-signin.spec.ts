@@ -197,7 +197,7 @@ test.describe('Create account against the Before User Created hook', () => {
     test.skip(!supabaseRef(), 'offline mode has no auth gate');
   });
 
-  test('the hook\'s 403 from /auth/v1/signup reads as the invitation sentence', async ({ page, consoleErrors }) => {
+  test('the hook\'s 403 from /auth/v1/signup reads as the invitation sentence', async ({ page }) => {
     const log = recordConsole(page);
     await routeSettings(page, { google: true, signupOpen: true });
     const posted: unknown[] = [];
@@ -224,13 +224,12 @@ test.describe('Create account against the Before User Created hook', () => {
     expect(posted).toHaveLength(1);
     expect(posted[0]).toMatchObject({ email: 'someone@example.com' });
 
-    // The routed 403 is the one console error this test may leave.
+    // The routed 403 is the console error this test leaves, exactly once. The
+    // fixture already excuses it (its URL is on the mock project,
+    // isExpectedConsoleError), and still fails on any other error.
     const expected = log.filter(e => /status of 403\b/.test(e.text)
       && new URL(e.url, 'http://x').pathname === '/auth/v1/signup');
     expect(expected, 'exactly one 403 from /auth/v1/signup').toHaveLength(1);
-    const at = consoleErrors.indexOf(expected[0].text);
-    expect(at, 'the fixture saw that 403').toBeGreaterThanOrEqual(0);
-    consoleErrors.splice(at, 1);
   });
 });
 

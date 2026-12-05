@@ -18,7 +18,9 @@ throughout.
    account — and docs/ios/app-store.md rests App Review guideline 5.1.1 on it
    being off. `scripts/auth-redirect-check.sh` reads it back (it needs the anon
    key from `.env.local` for that check) and refuses to call it closed on
-   anything but GoTrue's `422 signup_disabled`.
+   anything but GoTrue's `422 signup_disabled`. §7 turns it back on for
+   Google, behind a Before User Created hook; the check then proves the hook
+   instead.
 3. Authentication → URL Configuration. **Read this twice — it is the one step
    that has actually gone wrong.** "Your production Vercel URL" is ambiguous,
    and the wrong reading breaks every invite you will ever send:
@@ -182,12 +184,18 @@ In this order (reversed, there is a window where `/signup` is open):
    3. Apply `phase61_signup_hook.sql` (`node scripts/prod-schema-check.mjs` before and after).
    4. Authentication → Auth Hooks → Before User Created → Postgres function
       `public.hook_before_user_created`.
-   5. From a shell, a public `signUp` for a throwaway address (with a
-      password: GoTrue checks the password before it runs the hook) gets
-      403 `Accounts are created at apex-training.app.`
-   6. Turn **on** "Allow new users to sign up". Until
-      `scripts/auth-redirect-check.sh` check 4 learns to prove the hook
-      instead (open in the M3 PR), this turns the nightly check red.
+   5. From a shell, send the probe the nightly will send (it sends it only
+      once sign-ups are on, so by hand here): `POST /auth/v1/otp` with the
+      anon key and `{"email":"apex-signup-probe-<ts>@example.invalid","create_user":true}`,
+      no password. It must get 403 `Accounts are created at apex-training.app.`
+      (`/otp`, not `/signup`: GoTrue checks a `/signup` password before it
+      runs the hook.)
+   6. Turn **on** "Allow new users to sign up", then run
+      `scripts/auth-redirect-check.sh`. Check 4 now sends that same `/otp`
+      probe and passes only on the hook's exact 403, so the nightly stays
+      green. If the hook is ever missing, the probe creates one unconfirmed
+      user at its `.invalid` address, and the check fails and names it for
+      deletion (Authentication → Users).
    7. Google Cloud → OAuth client, type Web: origin `https://apex-training.app`,
       redirect `https://<ref>.supabase.co/auth/v1/callback`.
    8. Enable the Google provider in Supabase with that client.
@@ -196,8 +204,9 @@ In this order (reversed, there is a window where `/signup` is open):
 
 Known and accepted: with sign-ups on, GoTrue's public `/signup` for an
 address that already has a pending `/api/signup` invite mails it a
-confirmation and rotates its link (no user is created, so the hook cannot
-see it; `/resend` already allows the same). And the dashboard's **Invite
+confirmation and rotates its link, and `/otp` does the same and also swaps
+its random password for another one nobody holds (no user is created, so the
+hook cannot see either; `/resend` already allows the same). And the dashboard's **Invite
 user** goes through `/invite`, which the hook refuses: invite from
 apex-training.app's Create account form instead, or "Add user" followed by
 "Send invite".
