@@ -26,6 +26,8 @@ interface State {
   lookups: User[][];
   createError?: { code: string; message: string; status?: number } | null;
   generateError?: { code: string; message: string } | null;
+  /** What updateUserById (the pending path's 18+ stamp) answers. */
+  stampError?: { message: string } | null;
   calls: string[];
   creates: Record<string, unknown>[];
   generates: Record<string, unknown>[];
@@ -68,7 +70,7 @@ function makeAdmin(state: State) {
         updateUserById: async (id: string, attrs: Record<string, unknown>) => {
           state.calls.push('updateUserById');
           state.stamps.push([id, attrs]);
-          return { data: null, error: null };
+          return { data: null, error: state.stampError ?? null };
         },
       },
     },
@@ -151,6 +153,19 @@ describe('/api/signup — create, then invite (R15)', () => {
     expect(state.calls).toEqual(['lookup', 'bump', 'generateLink', 'updateUserById']);
     expect(state.stamps[0][0]).toBe('pending-1');
     expect(mockedSend).toHaveBeenCalledOnce();
+  });
+
+  it('answers 500, and mails nothing, when a pending address cannot be stamped', async () => {
+    // The create carries a new address's stamp; a pending one is stamped by
+    // updateUserById after generate_link, and no record means no link.
+    state.lookups = [[{ id: 'pending-1', email: 'new@example.com', email_confirmed_at: null }]];
+    state.stampError = { message: 'db down' };
+    const { res, out } = makeRes();
+    await handler(req(GOOD), res);
+    expect(out.status).toBe(500);
+    expect(state.calls).toEqual(['lookup', 'bump', 'generateLink', 'updateUserById']);
+    expect(state.stamps[0][0]).toBe('pending-1');
+    expect(mockedSend).not.toHaveBeenCalled();
   });
 
   it('takes the pending path when a racing request created the address first (422)', async () => {
