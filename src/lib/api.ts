@@ -113,12 +113,33 @@ export interface AcceptanceStatus {
 }
 
 /**
- * Record acceptance of the current Terms and Privacy Policy. Takes no body:
- * the versions are the server's own constants, so there is nothing for the
- * client to assert (api/_lib/legal.ts).
+ * Record acceptance of the current Terms and Privacy Policy. Names no
+ * version: those are the server's own constants, so there is nothing for the
+ * client to assert (api/_lib/legal.ts). The one body field is the 18+
+ * attestation an account Google created owes (`{ ageConfirmed: true }`,
+ * docs/specs/google-passkey-signin R16); without it the body stays empty.
  */
-export function acceptTerms(): Promise<{ accepted: AcceptanceStatus; current: boolean }> {
-  return postJson('/api/terms-acceptance', undefined, 'Recording acceptance');
+export async function acceptTerms(
+  { ageConfirmed = false }: { ageConfirmed?: boolean } = {},
+): Promise<{ accepted: AcceptanceStatus; current: boolean }> {
+  try {
+    return await postJson('/api/terms-acceptance', ageConfirmed ? { ageConfirmed: true } : undefined, 'Recording acceptance', { quiet: true });
+  } catch (err) {
+    // The 18+ refusal is not a failure to report: the gate shows its own box
+    // and sentence for it. Every other failure toasts as requestJson would.
+    if (!isAgeConfirmationRefusal(err)) notify('Recording acceptance failed');
+    throw err;
+  }
+}
+
+/** The server's refusal of an acceptance without the 18+ attestation (api/_lib/ageConfirmation.ts). */
+export function isAgeConfirmationRefusal(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 400) return false;
+  try {
+    return (JSON.parse(err.message) as { error?: unknown }).error === 'age-confirmation-required';
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -12,6 +12,7 @@ import { isTipId } from '../../../src/lib/onboarding/tips/index.js';
 import { contractProblem, normalizeContract } from '../../../src/lib/coach/contract.js';
 import { weightContextFromProfile } from '../../../src/lib/tracking/weight.js';
 import { isValidTimezone } from '../userTimezone.js';
+import { ageConfirmationRequired } from '../ageConfirmation.js';
 
 // Profile reads/writes, same posture as every other table: the browser
 // reads profiles via RLS (own row only) and mutates through this
@@ -204,10 +205,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   if (req.method === 'GET') {
     try {
-      const [keys, accepted, fields] = await Promise.all([
+      const [keys, accepted, fields, ageRequired] = await Promise.all([
         keyStatus(supabase, userId),
         latestAcceptance(supabase, userId),
         profileFields(supabase, userId, req),
+        ageConfirmationRequired(supabase, userId),
       ]);
       const { onboardingRow, ...rest } = fields;
       res.status(200).json({
@@ -216,6 +218,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         coachModels: coachModelCatalog(),
         termsAccepted: accepted,
         termsCurrent: isCurrent(accepted),
+        // R16 (google-passkey-signin): the terms gate asks an account Google
+        // created for the 18+ attestation. Left out, not guessed, when the
+        // account cannot be read; the POST decides either way.
+        ...(ageRequired === null ? {} : { ageConfirmationRequired: ageRequired }),
         onboarding: onboardingState(onboardingRow, keys.hasAnthropicKey),
       });
     } catch (err) {

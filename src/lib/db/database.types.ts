@@ -1794,6 +1794,7 @@ export type Database = {
         Args: { p_bucket: string; p_user_id: string; p_window_seconds: number }
         Returns: number
       }
+      hook_before_user_created: { Args: { event: Json }; Returns: Json }
       last_performed_by_name: {
         Args: { p_user_id?: string }
         Returns: {

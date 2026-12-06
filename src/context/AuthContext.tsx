@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabaseClient';
-import { acceptTerms as postAcceptance, ApiError, getJson, patchJson } from '../lib/api';
+import { acceptTerms as postAcceptance, ApiError, getJson, isAgeConfirmationRefusal, patchJson } from '../lib/api';
 import type { AcceptanceStatus } from '../lib/api';
 import { clearCompletedIds } from '../lib/schedule/localCompletion';
 import { loadLocalTipsSeen, removeLocalTipSeen, saveLocalTipSeen } from '../lib/onboarding/tipsStore';
@@ -9,7 +9,8 @@ import type { TipId } from '../lib/onboarding/tips/index';
 import { setupSkipId, type SetupSkipId } from '../lib/onboarding/progress';
 import type { ChecklistId } from '../lib/onboarding/content';
 import { publicOrigin } from '../lib/origin';
-import { parseAuthLinkError } from '../lib/auth/linkError';
+import { parseAuthLinkError, signUpRefusalMessage } from '../lib/auth/linkError';
+import { markGoogleStart, takeGoogleStart } from '../lib/auth/googleReturn';
 import { loadAuthSettings, NO_PROVIDERS, type AuthSettings } from '../lib/auth/settings';
 import { offersPasskeys } from '../lib/auth/appleDevice';
 import { passkeyAddMessage, passkeySignInMessage, type PasskeyFailure } from '../lib/auth/passkeyErrors';
@@ -30,7 +31,10 @@ const initialHash = typeof window !== 'undefined' ? window.location.hash : '';
 const initialSearch = typeof window !== 'undefined' ? window.location.search : '';
 const initialLinkType = new URLSearchParams(initialHash.replace(/^#/, '')).get('type');
 // A refused link brings an error instead of a session — see lib/auth/linkError.
-const initialLinkError = parseAuthLinkError(initialHash, initialSearch);
+// So does a refused Google return; whether this tab left for Google is read
+// (and cleared) here too, because only that tells a declined consent screen
+// apart from any other bare access_denied (lib/auth/googleReturn).
+const initialLinkError = parseAuthLinkError(initialHash, initialSearch, { afterGoogle: takeGoogleStart() });
 const arrivedNeedingPassword = initialLinkType === 'invite' || initialLinkType === 'recovery';
 
 interface KeyStatusPayload {
@@ -38,6 +42,8 @@ interface KeyStatusPayload {
   anthropicKeyLast4?: string | null;
   termsAccepted?: AcceptanceStatus | null;
   termsCurrent?: boolean;
+  /** R16: an account Google created owes the 18+ attestation. Absent when the server could not tell. */
+  ageConfirmationRequired?: boolean;
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -46,6 +52,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<ProfileRow | null>(null);
   const [anthropicKey, setAnthropicKey] = useState<AnthropicKeyStatus | null>(null);
   const [termsStatus, setTermsStatus] = useState<TermsStatus | null>(null);
+  const [ageConfirmationRequired, setAgeConfirmationRequired] = useState(false);
   // This device's tips mirror as last written by markTipSeen, tagged with the
   // user it belongs to; any other user's is read fresh from localStorage.
   const [localTips, setLocalTips] = useState<{ userId: string | null; seen: Record<string, string> }>(
@@ -66,6 +73,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       applyKeyStatus(payload);
       if (payload?.termsCurrent !== undefined) {
         setTermsStatus({ accepted: payload.termsAccepted ?? null, current: payload.termsCurrent });
+      }
+      // Only a definite answer moves it: an absent field (the server could
+      // not read the account) leaves the gate as it was, and a wrong "false"
+      // is caught by the POST's 400 (acceptTerms below).
+      if (typeof payload?.ageConfirmationRequired === 'boolean') {
+        setAgeConfirmationRequired(payload.ageConfirmationRequired);
       }
     } catch {
       // Both stay null — "don't block", the same posture as the key status.
@@ -117,6 +130,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfile(null);
         setAnthropicKey(null);
         setTermsStatus(null);
+        setAgeConfirmationRequired(false);
         setStatus('signedOut');
       }
     });
@@ -176,6 +190,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Malformed options from the server make the deserializer throw.
       return passkeySignInMessage((err ?? {}) as PasskeyFailure);
     }
+  }, []);
+
+  // Google's OAuth redirect (R14). The page leaves for Google and comes back
+  // to publicOrigin() with the session in the fragment: the client stays on
+  // the implicit flow, because a PKCE `?code=` landing is the iOS app's
+  // hand-off (lib/auth/landing.ts) and the web could not exchange it. The
+  // return goes through the same listener as every other sign-in. Null when
+  // the page is on its way to Google; a sentence if it could not leave.
+  const signInWithGoogle = useCallback(async (): Promise<string | null> => {
+    if (!supabase) return 'Offline mode — no auth configured';
+    markGoogleStart();
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: publicOrigin() },
+      });
+      if (!error) return null;
+    } catch {
+      /* falls through to the sentence */
+    }
+    takeGoogleStart();
+    return 'Could not start Google sign-in. Try again, or sign in with your email.';
   }, []);
 
   const passkeys = useMemo<PasskeyActions>(() => ({
@@ -255,13 +291,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       options: { emailRedirectTo: publicOrigin() },
     });
     if (error) {
-      // Production has self-signup switched off in the dashboard; GoTrue's
-      // wording for that is not something a visitor should have to decode.
-      return {
-        error: /signups? not allowed/i.test(error.message)
-          ? 'Accounts are created by invitation — check your inbox for an invite link.'
-          : error.message,
-      };
+      // Production has self-signup switched off in the dashboard, or on with
+      // the Before User Created hook refusing everything but Google; GoTrue's
+      // wording for either is not something a visitor should have to decode.
+      return { error: signUpRefusalMessage(error.message) };
     }
     // A session means we are signed in and onAuthStateChange takes it from
     // here; no session means confirmations are on and the email is in flight.
@@ -447,13 +480,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Called from three places: the sign-up form, the set-password form (the
   // invite path, which is how accounts are actually made), and the blocking
   // re-acceptance modal. All three land in the same append-only ledger.
-  const acceptTerms = useCallback(async (): Promise<string | null> => {
+  // `ageConfirmed` is the 18+ box on the gate (R16), sent only when ticked.
+  // A 400 age-confirmation-required means the server knows better than the
+  // GET did: the gate shows the box from then on.
+  const acceptTerms = useCallback(async (opts?: { ageConfirmed?: boolean }): Promise<string | null> => {
     if (!supabase) return 'Offline mode — no auth configured';
     try {
-      const { accepted } = await postAcceptance();
+      const { accepted } = await postAcceptance({ ageConfirmed: opts?.ageConfirmed === true });
       setTermsStatus({ accepted, current: true });
+      if (opts?.ageConfirmed) setAgeConfirmationRequired(false);
       return null;
     } catch (err) {
+      if (isAgeConfirmationRefusal(err)) {
+        setAgeConfirmationRequired(true);
+        return 'Please confirm you are 18 or older to continue.';
+      }
       return err instanceof ApiError && err.message ? err.message : 'Failed to record acceptance';
     }
   }, []);
@@ -476,11 +517,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     weightContext,
     anthropicKey,
     termsStatus,
+    ageConfirmationRequired,
     linkError: initialLinkError,
     signIn,
     authSettings,
     passkeysOffered,
     signInWithPasskey,
+    signInWithGoogle,
     passkeys,
     signUp,
     signOut,
@@ -496,8 +539,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     removeAnthropicKey,
     acceptTerms,
   }), [
-    status, session, profile, weightContext, anthropicKey, termsStatus, signIn, authSettings, passkeysOffered,
-    signInWithPasskey, passkeys, signUp, signOut, resetPassword,
+    status, session, profile, weightContext, anthropicKey, termsStatus, ageConfirmationRequired, signIn, authSettings,
+    passkeysOffered, signInWithPasskey, signInWithGoogle, passkeys, signUp, signOut, resetPassword,
     setNewPassword, updateProfile, dismissOnboarding, tipsSeen, markTipSeen, unskipSetupRow, refreshProfile,
     saveAnthropicKey, removeAnthropicKey, acceptTerms,
   ]);

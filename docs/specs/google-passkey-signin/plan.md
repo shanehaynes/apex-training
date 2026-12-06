@@ -31,6 +31,7 @@ gate is green**, one PR per milestone, the babysitter between milestones.
   - `src/lib/api.ts` (`acceptTerms` body), `src/components/legal/TermsGate.tsx` and `src/lib/auth/linkError.ts`
   - M1's auth files again, from main after M1 merges
   - check 4 of `scripts/auth-redirect-check.sh` and its test (stated concern, reviewer-checked)
+  - the auth-check ACTION lines of `scripts/supervisor-report.sh`, and new cases in `scripts/__tests__/supervisor-report.test.ts` (a held automation file; M3 is held anyway)
   - `src/lib/db/database.types.ts`, regenerated
   - `ios/Fixtures/profile.json`, if the contract test requires the new optional field
   - `DEPLOY_MULTI_USER.md`, for the rollout section
@@ -132,37 +133,39 @@ Delivers: R8, R9, R10, R11, R12, R13
 
 ### M3 — Google on the web, and the account-creation guard
 Delivers: R14, R15, R16, R17, R18, R19
-- [ ] Migration `phaseN_signup_hook.sql` (N from `scripts/next-phase.sh` at PR time) adds:
+- [x] Migration `phaseN_signup_hook.sql` (N from `scripts/next-phase.sh` at PR time) adds:
   - `hook_before_user_created`, allowing only `provider = 'google'` with a non-null email, with its grants
   - the `handle_new_user` name rule (R18)
   - the ledger stamp
 
   Then a local reset and `npm run db:types`.
-- [ ] `supabase/config.toml` gains three blocks:
+- [x] `supabase/config.toml` gains three blocks:
   - `[auth.hook.before_user_created]`, enabled
   - `[auth.external.google]`, reading `env(...)` client id and secret; with no Google keys in the environment the stack still starts and Google shows as off
   - `[auth.passkey]` and `[auth.webauthn]` with `rp_id = "localhost"`
-- [ ] `signup.ts` creates a new address with `admin.createUser({ email, email_confirm: false, app_metadata: { age_confirmed_at } })` before `generateLink`. On any createUser error it looks the address up again: if the user exists, it continues on the pending path; otherwise it answers 500. Unit tests cover the new path, the pending path, a 422 race and a 500 race.
-- [ ] A stack-locked integration test, with the hook on and sign-ups enabled, proves:
+- [x] `signup.ts` creates a new address with `admin.createUser({ email, email_confirm: false, app_metadata: { age_confirmed_at } })` before `generateLink`. On any createUser error it looks the address up again: if the user exists, it continues on the pending path; otherwise it answers 500. Unit tests cover the new path, the pending path, a 422 race and a 500 race.
+- [x] A stack-locked integration test, with the hook on and sign-ups enabled, proves:
   - public `auth.signUp` → 403 with the hook's message
   - new-address `signInWithOtp` → refused
   - `/api/signup` → user created with the stamp
   - an existing password sign-in → unaffected
   - R18's name rule on direct `auth.users` inserts
-- [ ] `profile.ts` GET adds `ageConfirmationRequired`; on a failure to read the user it omits the field. `termsAcceptance.ts` enforces R16. Unit tests cover:
+- [x] `profile.ts` GET adds `ageConfirmationRequired`; on a failure to read the user it omits the field. `termsAcceptance.ts` enforces R16. Unit tests cover:
   - an invited email account, which needs no body
   - an unstamped Google-born account: 400 without the body; 200 and a stamp with it
   - a stamp failure, and a user-read failure: 500, no row
   - an already-stamped account
-- [ ] `TermsGate` shows `AgeCheckbox` on the flag or on a 400. `acceptTerms` sends `{ageConfirmed}`. `ProviderButtons` adds "Continue with Google", with Google's "G" and label, on R14's rule. `AuthContext.signInWithGoogle()` calls `signInWithOAuth` with `redirectTo: publicOrigin()`.
-- [ ] `linkError.ts` maps OAuth returns by `error_code` and `error_description` before its "invalid → invite expired" rule. The tests use GoTrue's real fragment shapes: `signup_disabled`, the hook's message, and Google's consent denial, which has no `error_code`.
-- [ ] `auth-redirect-check.sh` check 4 accepts sign-up disabled, or sign-up enabled with the probe `POST /signup` answered by the hook's 403. Providers must be ⊆ {email, google}, and anonymous sign-in off. Its test covers:
+- [x] `TermsGate` shows `AgeCheckbox` on the flag or on a 400. `acceptTerms` sends `{ageConfirmed}`. `ProviderButtons` adds "Continue with Google", with Google's "G" and label, on R14's rule. `AuthContext.signInWithGoogle()` calls `signInWithOAuth` with `redirectTo: publicOrigin()`.
+- [x] `linkError.ts` maps OAuth returns by `error_code` and `error_description` before its "invalid → invite expired" rule. The tests use GoTrue's real fragment shapes: `signup_disabled`, the hook's message, and Google's consent denial, which has no `error_code`.
+- [x] `auth-redirect-check.sh` check 4 accepts sign-up disabled, or sign-up enabled with the probe `POST /signup` answered by the hook's 403. Providers must be ⊆ {email, google}, and anonymous sign-in off. Its test covers:
   - the hook's 403 → pass
   - 200 with an id → fail
   - 422 with sign-up enabled → fail
   - `apple` enabled → fail
-- [ ] `AuthContext` maps the hook's refusal to plain words. `DEPLOY_MULTI_USER.md` gains the rollout section below and the local Turnstile test-key path (R19).
-- [ ] `e2e/mock/google-signin.spec.ts` covers:
+
+  *(As built: with sign-up enabled the probe is `POST /otp` with `create_user: true` and no password, not `/signup`, which checks the password before the hook — see Decisions. The test covers the hook's 403 → pass; a 403 with another message → fail; a 2xx → fail, naming the probe address for deletion; 429 and 500 → fail; a `/signup`-style 400 → fail; sign-up disabled → pass as before; Google enabled → pass; `apple` enabled → fail; anonymous sign-in on → fail in both modes; the other pins still enforced.)*
+- [x] `AuthContext` maps the hook's refusal to plain words. `DEPLOY_MULTI_USER.md` gains the rollout section below and the local Turnstile test-key path (R19).
+- [x] `e2e/mock/google-signin.spec.ts` covers:
   - the button in both modes when on; none in Create account when sign-up is closed; none at all when off
   - the authorize navigation carrying `provider=google` and `redirect_to`
   - a hash landing signing in
@@ -170,21 +173,21 @@ Delivers: R14, R15, R16, R17, R18, R19
   - an `access_denied` landing showing its sentence
 
   `npm run agent:check` is green.
-- [ ] The `reviewer` agent finds no Article V surface in the diff.
+- [x] The `reviewer` agent finds no Article V surface in the diff (R20: PASS in both M3 reviews, 2026-12-05).
 
 ## Rollout (Shane, production, in this order)
 1. **Passkeys (before the M2 build is archived).** Dashboard → Authentication → Passkeys: enable; RP display name `Apex`; RP ID `apex-training.app`; origins `https://apex-training.app`. Then confirm that `GET https://<ref>.supabase.co/auth/v1/settings` shows `"passkeys_enabled": true`. A privacy version that covers passkeys must be live first.
 2. **Google.** These steps must run in this order:
    1. Write and publish the privacy text (the draft is below).
-   2. Merge M3 and wait for the deploy.
-   3. Apply the migration (`prod-schema-check.mjs` before and after).
+   2. Apply the migration (`prod-schema-check.mjs` before and after). It goes before the merge because the babysitter holds a migration PR until production has its migration (DDL first, then the merge). Safe ahead of the code: the hook does nothing until step 4 attaches it, and the name rule touches only new users.
+   3. Add `shipit` to the M3 PR; the babysitter merges it. Wait for the deploy.
    4. Dashboard → Auth Hooks → Before User Created → `public.hook_before_user_created`.
-   5. Check from a shell that a public `signUp` for a throwaway address gets 403.
-   6. Turn on "Allow new users to sign up".
+   5. Check that the hook answers while sign-ups are still off. `/otp` cannot prove it yet (GoTrue answers 422 `signup_disabled` before the hook, `signup.go`), so send a service-role `POST /auth/v1/admin/generate_link` with `{"type":"invite","email":"apex-hook-probe-<ts>@example.invalid"}` (`mail.go` never checks `DisableSignup` for an invite), the exact command in DEPLOY_MULTI_USER.md §7 step 5. Success is 403 `Accounts are created at apex-training.app.`, with nothing created or mailed. A 200 with a user means the hook is not attached: delete that user by address in Authentication → Users, attach the hook, and repeat.
+   6. Turn on "Allow new users to sign up". Then run `scripts/auth-redirect-check.sh`, the post-flip proof: check 4 now sends the nightly's `/otp` probe, and it must pass. The nightly stays green, because check 4 accepts sign-up on when the hook refuses the probe.
    7. Create the Google Cloud OAuth client: Web, origin `https://apex-training.app`, redirect `https://<ref>.supabase.co/auth/v1/callback`.
    8. Enable the Google provider in Supabase.
    9. Do one real sign-up with a fresh Google account.
-3. **Known and accepted.** With sign-ups on, GoTrue's public `/signup` for an address that already has a pending `/api/signup` invite sends that address a confirmation mail and rotates its link. GoTrue's per-hour email limit caps the volume. The hook cannot see it, because no user is created. `/resend` allows the same thing today with sign-ups off, so this widens an existing exposure rather than opening one.
+3. **Known and accepted.** With sign-ups on, GoTrue's public `/signup` for an address that already has a pending `/api/signup` invite sends that address a confirmation mail and rotates its link. `/otp` does the same for a pending address, and also replaces its random password with a new one nobody holds (harmless: nobody held the old one either), and rotates the link. GoTrue's per-hour email limit caps the volume. The hook cannot see either, because no user is created. `/resend` allows the same thing today with sign-ups off, so this widens an existing exposure rather than opening one.
 4. **Dashboard "Invite user" stops working once the hook is on.** It goes through `/invite`, which the hook refuses. Operator invites go through apex-training.app's Create account form instead, or through `admin.createUser` followed by "Send invite" for an existing user.
 
 Draft privacy paragraph for Shane to edit (not legal text until he publishes
@@ -218,10 +221,33 @@ your device or password manager."*
 - 2026-12-02 · M1 review: the Passkeys hint names "version 1.1 or later" so it is true whenever the section shows. Caveat: the TestFlight 1.1.0 builds before M2 (604, 659) lack passkeys; they reach invited testers only, and the App Store's first public build is the M2 1.1.0 resubmission.
 - 2026-12-02 · M1 review: a remove GoTrue answers 404 (or `not_found`) counts as done, since the passkey is gone either way; any other failure reloads the list and says removal is unconfirmed, because a lost answer may have removed it.
 - 2026-12-02 · M1 review: the absence e2e tests wait on a positive signal, `authSettingsLoaded` plus `authSettings` on the dev bridge's `auth` state (`AuthContext`, compiled out of production), instead of two animation frames after the routed answer. Create account keeps its in-test control (the button is visible first).
+- 2026-12-02 · M3, **blocked: check 4 cannot prove the hook as specified.** GoTrue's `/signup` validates the password before it calls the Before User Created hook (`signup.go`, `validateSignupParams`, then `triggerBeforeUserCreated`), so the nightly's password-less probe gets 400 `validation_failed` "Signup requires a valid password" and never reaches the hook; verified on the local stack (GoTrue v2.196): no password → 400, with a password → 403 with the hook's message, `/otp` `{email, create_user: true}` (no password in the body) → 403 with the hook's message. Every probe that reaches the hook creates a user if the hook is missing, which the current safety design rules out. Options for Shane: (a) `POST /otp` with `create_user: true` and the `.invalid` address (no password sent; a missing hook leaves an unconfirmed user nobody can sign in to, which the check names for deletion); (b) `POST /signup` with a random throwaway password (same exposure, and the probe holds a password); (c) keep check 4 as it is and move the hook's proof elsewhere (the Management API reads hook config, but needs a personal access token the repo does not hold). Check 4 is unchanged in this lane: sign-up enabled, or Google enabled, still fails it, so Rollout 2.6 turns the nightly red until this is decided.
+- 2026-12-02 · M3: the 18+ rule is "no `age_confirmed_at`, no `invited_at`, **and a Google identity**" (`identities` or `app_metadata.providers`), not the first two alone. An account made with the admin API and never invited (Studio's "Add user", every integration-test subject, possibly the App Review demo account) has neither stamp nor invite; under the literal rule it would owe the box at its next acceptance (privacy-v3), and on iOS it would get R12's "finish at apex-training.app" sentence with no way to tick it. Proof: with the literal rule, the existing `terms.integration.test.ts` fails 6 of 7 cases. The narrower rule keeps Decision "Only the new skip path gains an 18+ step".
+- 2026-12-02 · M3: Google's declined consent screen returns as a bare `#error=access_denied&sb=` (GoTrue passes Google's `error` through as an OAuthError with an empty description, and `url.Values.Encode` drops it), indistinguishable by URL from any other bare refusal. `signInWithGoogle` marks the tab in sessionStorage (`lib/auth/googleReturn.ts`) and the landing takes the mark once; with it, the bare shape reads as a cancel, and without it the old generic text stands (the existing `linkError.test.ts` case is unchanged). `signup_disabled` and the hook's message are read from the fragment alone.
+- 2026-12-02 · M3: the hook's refusal arrives with `error_code: "unknown"` on GoTrue v2.196, so it is matched by its exact message, in both redirect shapes (`access_denied` + `unknown`, or `server_error` if GoTrue's default branch takes it).
+- 2026-12-02 · M3: `[auth.external.google]` is `enabled = false` with `env()` client id and secret. `enabled = "env(…)"` parses only when the variable is set; unset, the CLI refuses the whole file and the shared stack would not start. Trying Google locally is an uncommitted flip (DEPLOY_MULTI_USER.md §7, Local).
+- 2026-12-02 · M3: passkeys are on locally with `rp_origins = ["http://localhost:5173"]` only: WebAuthn origins are exact, and worktree ports vary.
+- 2026-12-02 · M3: `/api/signup` sends no password to `createUser`; GoTrue then sets a random 64-character one of its own that nobody holds, so the "no password until the mailbox owner sets one" property holds.
+- 2026-12-02 · M3: two existing unit tests gained only fixture methods, no assertion changed: `signup.test.ts`'s mock admin has `createUser` (it records the stamp the create carries, and fails on `stampError`), and `terms-acceptance.test.ts`'s has `getUserById` (an invited email account). The handlers now call those admin APIs, so without them every POST case threw. Gate-protected paths, named here for the reviewer.
+- 2026-12-02 · M3: the hook-message mapping is the pure `signUpRefusalMessage` in `linkError.ts`, which `AuthContext.signUp` calls; its unit test stands for R19's "AuthContext unit test", since `src/context` has no React test harness.
+- 2026-12-02 · M3: `service_role` keeps execute on `hook_before_user_created` (only anon, authenticated and public are revoked, as Supabase documents): `prod-schema-check.mjs` finds functions through PostgREST's schema with the service key. The function reads and writes nothing.
+- 2026-12-02 · M3: each provider button has its own error line id (`passkey-error`, `google-error`); a Google click keeps the button busy, because success is the page leaving.
 - 2026-12-02 · M1: the R6 stack-locked proof is `api/__tests__/integration/account-passkeys.integration.test.ts`; the local stack's `auth.webauthn_credentials.user_id` carries `ON DELETE CASCADE` to `auth.users`, so `DELETE /api/account` needs no sweep of its own.
 - 2026-12-02 · M2: the passkey button sits under "Forgot password?", which belongs to the password form, behind the "or" divider; the Passkeys row in You → Account shows on the same rule as the sign-in option (settings report passkeys on), and the app re-reads the settings after every sign-in because a restored session never shows sign-in.
 - 2026-12-02 · M2: the pure mappings live in ApexCore beside `AuthSettings` (`Passkeys.swift`: `Passkey`, `PasskeyFailure.from(errorCode:)`, `PasskeyOutcome.message`; `TermsAcceptanceRefusal.swift`), so a Linux session proves them. The classifier from `ASAuthorizationError`, `URLError` and the SDK's `AuthError` to `PasskeyFailure` needs Apple and SDK types, so it is `AuthService.passkeyFailure` in ApexAuth, tested in ApexTests.
 - 2026-12-02 · M2: R12's sentence is chosen in `AppModel.acceptUpdatedTerms`, where the POST's error already becomes the screen's text; `TermsUpdateView` is unchanged.
+- 2026-12-05 · M3 review: check 4 is unblocked with option (a) (orchestrator's decision). Sign-up off keeps the old checks exactly. Sign-up on sends `POST /auth/v1/otp` `{email: apex-signup-probe-<ts>-<pid>@example.invalid, create_user: true}`, no password, and passes only on 403 with the hook's exact message; any other answer fails, and a 2xx also prints an ACTION naming the probe address for deletion. Residual cost: a junk unconfirmed `.invalid` user, only when the hook is already missing. The Decision above ("blocked") stands as the record of why `/signup` could not be the probe; Rollout 2.6 no longer turns the nightly red.
+- 2026-12-05 · M3 review: R18's SQL matches `PATCH /api/profile` as JS measures it: JS `trim()`'s whitespace set on both ends, and 80 UTF-16 code units cut on code-point boundaries, then trimmed again (a space at the cut is not kept), so every stored name is one PATCH takes unchanged. The whitespace constant is written with `\uXXXX` escapes in an `E''` string, not literal characters: U+2028 and U+2029 are line breaks to many tools, and invisible characters in a migration cannot be reviewed.
+- 2026-12-05 · M3 review: the Back-from-Google e2e does not use `page.goBack()`. Playwright's Chromium does not restore from the back/forward cache (a `goBack()` reloads, so state resets and the test would pass without the fix). The test keeps the same document by answering the authorize navigation 204, checks the busy state and the Google-start mark, then delivers what a restore delivers, a `pageshow` with `persisted: true`, and checks a page marker survived (no reload).
+- 2026-12-05 · M3 review: `acceptTerms` posts quietly and toasts itself for every failure but the 400 `age-confirmation-required`, rather than teaching `requestJson` a per-body exception; the predicate `isAgeConfirmationRefusal` moved from `AuthContext` to `api.ts` so both use one rule.
+- 2026-12-05 · M3 review: `/api/signup`, when `createUser` answers 422 `email_exists` and the re-lookup (a substring search, first 50) still misses, falls through to `generateLink` as the pre-M3 flow did; the address is metered by the id `generateLink` returns, as before. Any other createUser failure with a missed re-lookup is still a 500.
+- 2026-12-05 · M3 review: the iOS 400 body is pinned by the stack-locked `signup-hook.integration.test.ts` (a real unstamped account given Google's `app_metadata.providers`, as GoTrue records one), with the same `fixture()` contract `ios-read` uses. ApexCore's `FixtureContractTests` decode `profile.json` with `Decodable`, which ignores the new `ageConfirmationRequired` key; no Swift test asserts the key set.
+- 2026-12-05 · M3 second review: the pre-flip hook proof (Rollout 2.5, DEPLOY §7 step 5) is a service-role `POST /auth/v1/admin/generate_link` `{"type":"invite","email":"apex-hook-probe-<ts>@example.invalid"}`, not the `/otp` probe: with sign-ups off GoTrue answers `/otp` 422 `signup_disabled` before the hook (`signup.go`), while `mail.go`'s invite branch never checks `DisableSignup`. generate_link mails nothing, so a missing hook leaves one user and no mail. `/otp` stays the post-flip proof (step 6, and the nightly). The stack-locked `signup-hook.integration.test.ts` sends that exact request shape; the local stack has sign-ups on, which generate_link ignores either way.
+- 2026-12-05 · M3 second review: Rollout reordered to apply phase61 before the merge (2.2), then `shipit` and the babysitter (2.3), then the hook (2.4): `merge-babysit.sh` holds a migration PR until production has its migration. Safe ahead of the code: the hook is unattached until 2.4, and the name rule touches only new users.
+- 2026-12-05 · M3 second review: check 4 names the hook MISSING, with the Auth Hooks fix, for any `/otp` answer from past the hook: a 2xx (the user is committed, and its address is named for deletion), a 400 `email_address_invalid` or a 500 "Error sending … email" (GoTrue creates and mails in one transaction, so those roll the user back and nothing is named). Any other non-403 stays "not provably on".
+- 2026-12-05 · M3 second review: `scripts/supervisor-report.sh` (held automation) gains its own un-indented ACTION for a failed `/otp` probe, naming Auth Hooks and, when the check printed one, the probe address: the sweep indents the check's output, so the check's own `ACTION delete the probe user` never reached supervisor.yml's `^ACTION`. The split is on the probe's line (`✗ POST /auth/v1/otp`); any other ✗ in the sign-up section keeps the Sign In / Up wording, so sign-up-off failures read as before and a pin drift alongside a hook failure gets both lines. Added to M3's Owns.
+- 2026-12-05 · M3 second review: `signup.test.ts` "sends no link when the attestation cannot be recorded" now proves a failed `createUser` (the new-address stamp), not the pending path's `updateUserById` stamp it was written for. No fixture-only change can restore that: a new address is no longer stamped by `updateUserById`, so reaching it needs a pending user, which is a change to the case, not the fixture. Left as it is; the pending-path stamp failure is proven in `signup-create-user.test.ts` (500, no mail; disabling the `stampErr` branch fails it and nothing else).
+- 2026-12-05 · M3 process: three requirement edits were made in the lane and need Shane's review in the PR. R15: the hook's probe changed to `/otp` (by the orchestrator), because GoTrue validates a `/signup` password before the hook. R16: narrowed to require a Google identity, so admin-created, never-invited accounts are not stranded at the terms gate. R18: the name rule's parity with `PATCH /api/profile`.
 - 2026-12-02 · M2: the You entry also needed `YouServices.swift` (a `passkeys: PasskeysModel?` field and `YouRoute.passkeys`), because the route enum and the services struct live there. No other behaviour in that file changed.
 - 2026-12-02 · M2: the new snapshots are a new file, `ApexTests/PasskeySnapshotTests.swift`, so no existing test file changed; `testSignInScreen`'s reference is untouched and still passes.
 - 2026-12-02 · M2: app-store.md's new resubmission step is numbered 4a, so the existing "step 5", "step 6" references stay true.
@@ -231,6 +257,7 @@ your device or password manager."*
 - 2026-12-02 · M2 review fixes: SwiftUI presents `.alert` through UIAlertController, which drops the rename field's and Save's accessibility identifiers, so the rename UI test queries inside `app.alerts["Rename passkey"]`. The identifiers stay in the view, harmless.
 
 ## Session log
+- 2026-12-02 · M3 built in `feat/google-signin-web`: phase61 (hook + `handle_new_user` name rule), `config.toml` blocks, create-then-invite `/api/signup`, the 18+ step, Google on the card, the OAuth return sentences, DEPLOY §7. Check 4 is blocked (Decisions). Read GoTrue master `signup.go`, `magic_link.go`, `external.go` (`redirectErrors`, `getErrorQueryString`), `provider/oauth.go`, `admin.go`, `hookserrors`; probed the local stack.
 - 2026-12-02 · Spec written, then revised for the reviewer's 14 findings. Also read GoTrue `signup.go`, `magic_link.go` and `resend.go` (the pending-address exposure, Rollout 3).
 - 2026-12-02 · Spec first draft. Before writing it, read GoTrue master: `mail.go` adminGenerateLink, `hooks.go`, `v0hooks.go`, `admin.go` and `settings.go`. Verified the Supabase passkey API in supabase-js 2.119 and supabase-swift 2.55.1. Fetched guideline 4.8 verbatim.
 

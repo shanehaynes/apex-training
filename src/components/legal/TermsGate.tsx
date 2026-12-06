@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { useAuth } from '../../context/auth';
 import AcceptanceCheckbox from './AcceptanceCheckbox';
+import AgeCheckbox from './AgeCheckbox';
 import AccountData from '../profile/AccountData';
 import { LEGAL_DOCUMENTS } from '../../lib/legal/versions';
 
@@ -25,10 +26,16 @@ import { LEGAL_DOCUMENTS } from '../../lib/legal/versions';
 // keep working while a user decides, deletion is a right whether or not they
 // ever accepted, and the server exempts /api/account from the gate
 // (account.ts, skipTermsGate).
+//
+// An account Google created never passed sign-up's 18+ box, so the gate asks
+// it here (docs/specs/google-passkey-signin, R16): the same AgeCheckbox,
+// unticked, shown when GET /api/profile says the account owes it, or when the
+// server refuses an acceptance without it (the GET can be wrong, or absent).
 
 export default function TermsGate() {
-  const { acceptTerms, signOut, termsStatus, session } = useAuth();
+  const { acceptTerms, signOut, termsStatus, session, ageConfirmationRequired } = useAuth();
   const [checked, setChecked] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -37,7 +44,7 @@ export default function TermsGate() {
   const submit = async () => {
     setIsSubmitting(true);
     setError(null);
-    const err = await acceptTerms();
+    const err = await acceptTerms(ageConfirmationRequired ? { ageConfirmed } : undefined);
     if (err) setError(err);
     setIsSubmitting(false);
   };
@@ -93,12 +100,21 @@ export default function TermsGate() {
             disabled={isSubmitting}
           />
 
+          {ageConfirmationRequired && (
+            <AgeCheckbox
+              id="confirm-age-gate"
+              checked={ageConfirmed}
+              onChange={setAgeConfirmed}
+              disabled={isSubmitting}
+            />
+          )}
+
           {error && <p className="auth-error">{error}</p>}
 
           <button
             type="button"
             className="auth-submit welcome__action"
-            disabled={!checked || isSubmitting}
+            disabled={!checked || (ageConfirmationRequired && !ageConfirmed) || isSubmitting}
             onClick={submit}
           >
             {isSubmitting ? 'Recording…' : 'Accept and continue'}
