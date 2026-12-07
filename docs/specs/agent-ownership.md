@@ -81,7 +81,8 @@ the first rule. The second is prose in the prompt of record (see Decisions).
 1. **Preflight** (`scripts/owner-preflight.sh`). Exit unless all of these hold:
    - no `.claude/OWNER_OFF` and no `.claude/AUTOMERGE_OFF` in the primary checkout;
    - no other owner run holds the lock (a `flock` held by one background process that also keeps the Mac awake, and expires after 3h45m);
-   - no `ANTHROPIC_API_KEY`;
+   - nothing in the environment that would bill the API ("No API spend" above; the
+     script's header lists the variables);
    - the primary is clean and on `main`.
 
    Release kills that process. A run that dies frees the lock when the holder expires.
