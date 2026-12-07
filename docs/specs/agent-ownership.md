@@ -67,6 +67,9 @@ Out:
 The loop runs on Shane's Claude subscription. Every run:
 - **refuses to start if `ANTHROPIC_API_KEY` is set in its environment.** Claude Code
   would bill the API instead of the subscription;
+  `ANTHROPIC_BASE_URL` is refused the same way unless it is exactly
+  `https://api.anthropic.com`, which the Claude desktop app sets for every session
+  and which changes nothing about billing;
 - never runs `npm run eval*`, `eval:gate`, the `eval-analyst` agent, the coach eval
   suite, or any script that reads `ANTHROPIC_API_KEY` from `.env.local` or `prod.env`;
 - never runs `npm run e2e:live` or another path that calls a deployed coach endpoint.

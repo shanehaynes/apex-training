@@ -13,8 +13,9 @@
 #
 # Refusals, each with its reason on stdout:
 #   3  the run would bill the API: ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN,
-#      ANTHROPIC_BASE_URL, CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or
-#      CLAUDE_CODE_USE_FOUNDRY is set. Claude Code bills the API, not the
+#      CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or
+#      CLAUDE_CODE_USE_FOUNDRY is set, or ANTHROPIC_BASE_URL is anything but
+#      Anthropic's own endpoint. Claude Code bills the API, not the
 #      subscription, when one is (Shane: "no API spending").
 #   4  a kill switch: .claude/OWNER_OFF or .claude/AUTOMERGE_OFF in the primary
 #   5  the primary checkout is dirty or not on main
@@ -81,12 +82,24 @@ if [ "$cmd" = release ]; then
   exit 0
 fi
 
-for var in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY; do
+for var in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY; do
   if [ -n "${!var:-}" ]; then
     echo "owner-preflight: refused — $var is set, so this run would bill the API instead of the subscription"
     exit 3
   fi
 done
+# The Claude desktop app starts every session, scheduled tasks included, with
+# ANTHROPIC_BASE_URL set to Anthropic's own endpoint; that changes nothing about
+# who is billed. Only that exact value passes. Anything else (a gateway, a
+# proxy, a look-alike host, a path) is refused, and never echoed: a URL can
+# carry credentials.
+case "${ANTHROPIC_BASE_URL:-}" in
+  ''|https://api.anthropic.com|https://api.anthropic.com/) ;;
+  *)
+    echo "owner-preflight: refused — ANTHROPIC_BASE_URL is set to something other than https://api.anthropic.com, so this run would bill the API instead of the subscription"
+    exit 3
+    ;;
+esac
 
 kill_switch || exit 4
 

@@ -118,6 +118,36 @@ describe('owner-preflight.sh', { timeout: 60_000 }, () => {
     expect(r.out).toContain(`${v} is set`);
   });
 
+  // The Claude desktop app sets this for every session it starts; it is where
+  // a subscription run goes anyway.
+  it.each(['https://api.anthropic.com', 'https://api.anthropic.com/'])('ANTHROPIC_BASE_URL=%s, Anthropic\'s own endpoint, takes the lock', (url) => {
+    expect(run('acquire', { ANTHROPIC_BASE_URL: url })).toMatchObject({ code: 0, out: expect.stringContaining('lock taken') });
+  });
+
+  it.each([
+    'https://gateway.example.invalid',
+    'http://api.anthropic.com',
+    'https://api.anthropic.com.example.invalid',
+    'https://api.anthropic.com@example.invalid',
+    'https://user:hunter2@api.anthropic.com',
+    'https://api.anthropic.com:8443',
+    'https://api.anthropic.com/v1',
+    'https://api.anthropic.com/ ',
+    'HTTPS://API.ANTHROPIC.COM',
+    'api.anthropic.com',
+  ])('refuses ANTHROPIC_BASE_URL=%s without echoing it', (url) => {
+    const r = run('acquire', { ANTHROPIC_BASE_URL: url });
+    expect(r.code).toBe(3);
+    // The whole output is the fixed refusal line, so nothing of the value is in it.
+    expect(r.out).toBe('owner-preflight: refused — ANTHROPIC_BASE_URL is set to something other than https://api.anthropic.com, so this run would bill the API instead of the subscription\n');
+  });
+
+  it.each(BILLING.filter((v) => v !== 'ANTHROPIC_BASE_URL'))("Anthropic's endpoint does not excuse %s", (v) => {
+    const r = run('acquire', { ANTHROPIC_BASE_URL: 'https://api.anthropic.com', [v]: 'x' });
+    expect(r.code).toBe(3);
+    expect(r.out).toContain(`${v} is set`);
+  });
+
   it.each(['OWNER_OFF', 'AUTOMERGE_OFF'])('refuses with the kill switch %s present', (f) => {
     mkdirSync(join(repo, '.claude'), { recursive: true });
     writeFileSync(join(repo, '.claude', f), '');
