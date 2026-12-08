@@ -67,6 +67,9 @@ Out:
 The loop runs on Shane's Claude subscription. Every run:
 - **refuses to start if `ANTHROPIC_API_KEY` is set in its environment.** Claude Code
   would bill the API instead of the subscription;
+  `ANTHROPIC_BASE_URL` is refused the same way unless it is exactly
+  `https://api.anthropic.com`, which the Claude desktop app sets for every session
+  and which changes nothing about billing;
 - never runs `npm run eval*`, `eval:gate`, the `eval-analyst` agent, the coach eval
   suite, or any script that reads `ANTHROPIC_API_KEY` from `.env.local` or `prod.env`;
 - never runs `npm run e2e:live` or another path that calls a deployed coach endpoint.
@@ -78,7 +81,8 @@ the first rule. The second is prose in the prompt of record (see Decisions).
 1. **Preflight** (`scripts/owner-preflight.sh`). Exit unless all of these hold:
    - no `.claude/OWNER_OFF` and no `.claude/AUTOMERGE_OFF` in the primary checkout;
    - no other owner run holds the lock (a `flock` held by one background process that also keeps the Mac awake, and expires after 3h45m);
-   - no `ANTHROPIC_API_KEY`;
+   - nothing in the environment that would bill the API ("No API spend" above; the
+     script's header lists the variables);
    - the primary is clean and on `main`.
 
    Release kills that process. A run that dies frees the lock when the holder expires.
