@@ -8,7 +8,10 @@ babysitter between milestones.
 **Owns:** `docs/specs/note-logging/`; `supabase/migrations/phaseN_workout_notes.sql`
 (new); `src/lib/notes/` (new); `api/_lib/handlers/notes.ts` and
 `api/_lib/services/notes.ts` (new) with their tests; the route lines for them in
-the Hono router; `evals/` cases and scorer for the parse (new files only);
+the Hono router; in M3 only, `api/_lib/handlers/workoutSessions.ts`
+(extracting its session writes into a service without changing behaviour, and
+the note's part of cancel), `api/_lib/eventCleanup.ts` and the detach path in
+`api/_lib/services/` (R30); `evals/` cases and scorer for the parse (new files only);
 `ios/Packages/ApexKit/Sources/ApexFeatures/Note/` (new); the note's cache and
 queue types in `ApexCore` (new files); `RootTabView.swift`, `Routing.swift` and
 `YouTab.swift` (M6 only); the iOS board entry W18.
@@ -45,8 +48,8 @@ before M4 reaches TestFlight.
   the API.
 
 **Data.** One new table, `workout_notes`, keyed `(user_id, event_id,
-event_date)`: `raw_text`, `parse` (jsonb: the validated positions, per-line
-status, flags and their resolutions, per-line text hash), `parse_status`
+event_date)`: `raw_text`, `text_version` (integer, bumped by every save), `parse` (jsonb: the validated positions, per-line
+status, flags and their resolutions, per-line identity), `parse_status`
 (`none · pending · parsed · failed`), `parsed_at`, `parse_model`,
 `prompt_version`, timestamps. RLS as every table. It joins
 `USER_DATA_TABLES` in `account.ts`, so export and delete cover it. The same
@@ -56,10 +59,13 @@ migration adds `note_parse` to the `coach_runs.mode` check.
 note and the model's positions and returns session writes plus flags. It owns
 R5–R9 and R11: bounds and overlap checks, reading digits from the note's
 characters, expanding `3x12`, resolving names against the library, routing
-leftover text to exercise or session notes, the flag rules, and the per-line
-hash that lets R3 keep unchanged lines. It is where the truth of the numbers is
-tested; the model can be wrong and this cannot write a digit the athlete did not
-type.
+leftover text to exercise or session notes, the flag rules, and the line
+identity (exercise, text, position among identical lines) that lets R3 keep
+unchanged lines. It is where the truth of the numbers is
+tested. The model can be wrong; this cannot write a digit the athlete did not
+type, cannot attribute a line to an exercise code did not match, and cannot let
+a record through unconfirmed. What it cannot rule out is a non-record set with
+weight and reps swapped; R27 measures that.
 
 **API** (`api/_lib/handlers/notes.ts`, behind the Hono router; no new root
 function):
@@ -68,8 +74,12 @@ function):
   is blank-start, with a client id so a retry cannot create two (the
   `workoutDraft` service already does this for the builder).
 - `POST /api/notes/parse` runs R4: key, one model call, grounding, then writes
-  unflagged sets through the existing session service, so PRs and analytics
-  need no new path. Idempotent per `(session, text hash)`.
+  unflagged sets through the same code the tracker's saves use, so PRs and
+  analytics need no new path. That code lives inside the `workoutSessions.ts`
+  handler today; M3 extracts it into `api/_lib/services/` first, with the
+  handler's tests unchanged. The parse is claimed with one conditional update on
+  `(session, text_version)` before the model is called (R28), and Finish goes
+  through the tracker's finish path (R29).
 - `POST /api/notes/resolve` confirms or corrects one flagged line (R16) and
   writes its sets and the alias.
 - `GET` of open flags for R17 is a PostgREST read of `workout_notes` through
@@ -94,7 +104,7 @@ Each milestone is one PR. A session does not open the next milestone's PR until
 the previous one has merged (`scripts/merge-babysit.sh --yes`).
 
 ### M1 — Schema
-Delivers: R1
+Delivers: none (the table R1 and R28 stand on)
 - [ ] `phaseN_workout_notes.sql` creates `workout_notes` with RLS, adds
       `note_parse` to the `coach_runs.mode` check, and stamps the ledger; `N`
       from `scripts/next-phase.sh`, claimed when the PR opens.
@@ -111,16 +121,24 @@ Delivers: R5, R6, R7, R8, R9, R11
 - [ ] A property test: for any note and any positions, every number in the
       output is a substring of the note at the position claimed.
 - [ ] Each flag rule in R11 has a case that trips it and one that does not.
-- [ ] The line hash is stable across edits to other lines.
+- [ ] Line identity: editing one line leaves the others' identity unchanged;
+      renaming a header changes the identity of every line under it; two
+      identical lines under one exercise are distinct.
 
 ### M3 — Parse API and its eval
 Builds the server half of R2 (save) and R16 (resolve); each is delivered, with
 its client half, by the iOS milestone named below.
-Delivers: R3, R4, R10, R12, R13, R14, R27
+Delivers: R1, R3, R4, R10, R12, R13, R14, R27, R28, R29, R30
 - [ ] The three endpoints above, tested against a fake model client, including a
       model that returns garbage, one that times out, and a replayed request.
 - [ ] Unflagged sets land in the session's logs; flagged sets land in no log
       table (asserted by reading every log table after a parse with flags).
+- [ ] Session writes are extracted from the `workoutSessions.ts` handler into a
+      service; the handler's existing tests pass unchanged.
+- [ ] Two concurrent parse requests make one model call; a save during a parse
+      discards that parse; a stale save is refused.
+- [ ] Deleting the workout, cancelling the session and detaching an occurrence
+      each leave the note as R30 says.
 - [ ] A missing key answers with the same error shape the coach uses; the key
       never appears in a response or a log line.
 - [ ] The parse eval suite exists, built from Shane's notes, and the
@@ -176,27 +194,37 @@ Shane's, from the design conversation 2026-12-10 to 2026-12-15:
 
 This session's, where the requirements left room; each is Shane's to overturn:
 
-- The model returns positions and code reads the digits (R5). Chosen so a
-  misread is impossible, not unlikely.
+- The model returns positions and code reads the digits (R5). A misread digit
+  is impossible; a number given the wrong role is not, and is bounded by R7,
+  R11 and R27.
+- Code, not the model, decides which exercise a line belongs to (R7), and every
+  would-be record waits for the athlete (R11). Both came from the review of this
+  spec, after a case where "press 135x5" could land as an overhead-press PR.
 - Flagged sets are written to no log table (R13), instead of a "needs review"
   column on set logs. No analytics path has to know to exclude them.
 - Flags come from rules in code (R11), not from a confidence score the model
   reports.
-- The 20% rule in R11 is a guess at where a typo becomes more likely than a PR;
-  M7's numbers should set it.
+- R11's record rule replaces an earlier 20%-over-best guess; M7's counts say
+  whether it flags too much.
 - No reuse of the W17 grammar: wrong language for the server, and one parser is
   the decision.
 - iOS only; no web note screen in this feature.
 - No new proactive coach surface: the existing summary and reflection cover
   comments, and R17 covers questions.
-- R27's thresholds (zero invented numbers, 98% of unflagged sets right).
+- R27's thresholds (98% of unflagged sets exactly right, no swapped pair).
+- A stale save is refused, not merged (R28); the device keeps the text.
+- Cancelling a session keeps the note's text (R30), because the note is the
+  record; deleting the workout deletes it.
 
 ## Session log
 - 2026-12-15 · Spec written from the design conversation; code checked at
   `5047a99b` for the data shapes, key path, model-run log and voice parser.
-  Not verified: how the iOS tracker opens a session from the calendar (R23's
-  entry point), whether an existing setting already governs the post-workout
-  summary (R26), and the web's navigation.
+  Reviewed by the `reviewer` agent; its findings changed R3, R7, R11, R14, R27
+  and added R28 to R30. Not verified: how the iOS tracker opens a session from
+  the calendar (R23's entry point), what triggers the post-workout summary on
+  iOS and whether a setting already governs it (R26), the iOS write queue's
+  handling of a refused save (R28), whether a parse fits the API function's
+  60-second limit, and the web's navigation.
 
 ## Learned
 
@@ -205,7 +233,7 @@ This session's, where the requirements left room; each is Shane's to overturn:
 `db/note-logging-m1` with `scripts/git-new.sh`. Write
 `supabase/migrations/phaseN_workout_notes.sql` (`N` from
 `scripts/next-phase.sh`): table `workout_notes` keyed `(user_id, event_id,
-event_date)` with `raw_text text not null`, `parse jsonb`, `parse_status text
+event_date)` with `raw_text text not null`, `text_version integer not null default 1`, `parse jsonb`, `parse_status text
 not null default 'none'` checked against `none, pending, parsed, failed`,
 `parsed_at`, `parse_model`, `prompt_version`, `created_at`, `updated_at`; RLS
 select and write for the owner, matching `workout_exercise_notes` (phase54) as
@@ -215,5 +243,5 @@ set it; last statement stamps `migration_ledger`
 `USER_DATA_TABLES` and `EXPORT_ORDER` in `api/_lib/handlers/account.ts` and
 extend `api/__tests__/account.test.ts`. Run `npm run db:reset-local && npm run
 db:types` and commit the types. The PR is held: Shane applies the migration to
-production, `prod-schema-check.mjs` exits 0, then `shipit`. Check M1's boxes and
-mark R1 proven in `validation.md` in the same PR.
+production, `prod-schema-check.mjs` exits 0, then `shipit`. Check M1's boxes;
+M1 delivers no requirement on its own, so `validation.md` does not change.

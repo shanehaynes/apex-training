@@ -12,31 +12,34 @@ so the proof is decided before anyone is tempted to fit it to the result.
 |---|---|---|---|
 | R1 | `api/__tests__/account.test.ts`: export returns `workout_notes.raw_text` byte-for-byte, delete removes the row; `notes` service test: a parse leaves `raw_text` unchanged | integration | not proven |
 | R2 | Service test: `PUT /api/notes` twice with one client id yields one event and the latest text. `ApexCoreTests`: note written offline is queued, survives a store reopen, and drains | integration · unit | not proven |
-| R3 | Service test: re-parse after editing one line keeps the other lines' structure and confirmations (same line hashes), and replaces the edited line's sets | integration | not proven |
+| R3 | Service tests: editing one line keeps the others' structure and confirmations and replaces that line's sets; deleting a line removes its log rows; renaming a header moves its lines to the new exercise unconfirmed; two identical lines keep separate confirmations | integration | not proven |
 | R4 | Handler test with a fake client: one model call per parse, made with the key from `getAnthropicKey`; no key in any response body or log line. `grep` proof: no Anthropic host in `ios/` or `src/` | integration · check | not proven |
 | R5 | `src/lib/notes` property test: every number in the output equals the note's substring at its claimed position; out-of-bounds, overlapping and non-numeric positions are rejected per line | unit | not proven |
 | R6 | `src/lib/notes` cases: `40 3x12` → three sets of 12 at 40; `185x5, 5, 5` → three sets at 185; `65s x 8 8 6` → three sets at 65 | unit | not proven |
-| R7 | `src/lib/notes` cases: canonical name and alias resolve; a proposed definition id that is not the athlete's is refused | unit | not proven |
+| R7 | `src/lib/notes` cases: canonical name and alias resolve in code; a model-proposed entry whose name and aliases do not match the typed text leaves the line flagged with the proposal as a suggestion ("press" proposed as overhead press is not written) | unit | not proven |
 | R8 | `src/lib/notes` property test: the note's characters are partitioned among exercise names, numbers, notes and whitespace, with none unaccounted for | unit | not proven |
 | R9 | `src/lib/notes` case: a note ending in a time writes `score_type` and `score_time_seconds`; rounds and reps likewise | unit | not proven |
 | R10 | Handler test: one `coach_runs` row with `mode = 'note_parse'`, model and prompt version; the rate limit answers 429 past its cap | integration | not proven |
-| R11 | `src/lib/notes` cases: one tripping and one non-tripping case per rule (unresolved exercise, orphan number, rejected position, model-marked ambiguity, weight more than 20% over best) | unit | not proven |
-| R12 | Service test: after a parse, unflagged sets are in `workout_set_logs` and the PR computation over the session includes them | integration | not proven |
+| R11 | `src/lib/notes` cases: one tripping and one non-tripping case per rule (unresolved exercise, orphan number, rejected position, model-marked ambiguity, a set that would be a record, an exercise with no history). Service test: after any parse, the PR computation returns the same records as before it | unit · integration | not proven |
+| R12 | Service test: after a parse, unflagged sets are in `workout_set_logs` and the analytics read's totals include them | integration | not proven |
 | R13 | Service test: after a parse with flags, no flagged set appears in `workout_set_logs`, `workout_cardio_logs` or the session scores; they appear after resolve | integration | not proven |
-| R14 | Service test: model timeout and garbage output both leave the session with its note, `parse_status = 'failed'`, no log rows; a later parse succeeds | integration | not proven |
+| R14 | Service test: model timeout and garbage output both leave the session with its note, `parse_status = 'failed'`, no log rows; a `pending` row older than five minutes is parsed again; a later parse succeeds | integration | not proven |
 | R15 | iOS snapshot of a finished session with one flag: all exercises present, one marked | screenshot | not proven |
 | R16 | Service test: resolve to an existing entry and to a new one each write the sets and add the alias; a second note using that name parses with no flag. iOS UI test taps the resolve action | integration · e2e | not proven |
 | R17 | iOS snapshot of the Coach tab with two open flags and with none; `grep` proof that the feature registers no notification and sets no badge | screenshot · check | not proven |
 | R18 | iOS UI test: "Note" from the review shows the raw text | e2e | not proven |
 | R19 | iOS UI test: launching to the Note tab shows today's planned note, or a blank one, with the text view focused | e2e | not proven |
-| R20 | `ApexCoreTests`: header lines are built from the plan and history and are absent from the text handed to the write queue. Snapshot of a planned note | unit · screenshot | not proven |
+| R20 | API test: last session and year best per planned exercise equal the values the tracker's existing read returns. `ApexCoreTests`: header lines are absent from the text handed to the write queue. Snapshot of a planned note | integration · unit · screenshot | not proven |
 | R21 | Eval case and `src/lib/notes` case: an unplanned exercise typed with no marker becomes its own exercise | unit · eval | not proven |
 | R22 | Snapshot with the keyboard up: Finish in the top bar. UI test: Finish presents no alert | screenshot · e2e | not proven |
 | R23 | iOS UI test: a past note-logged entry and a future planned entry each open their note from Schedule | e2e | not proven |
 | R24 | iOS snapshot of the tab bar and corner icon with a key; UI test reaches the profile from each tab | screenshot · e2e | not proven |
 | R25 | iOS UI test as a keyless athlete: no Note tab, tracker logs a set as before; the existing smoke test unchanged | e2e | not proven |
 | R26 | iOS UI test with the switch off against the mock server: one model request recorded at Finish | e2e | not proven |
-| R27 | Parse eval suite run by the `eval-analyst` agent on the shipping model: invented numbers = 0, unflagged-set accuracy ≥ 98%; the run's result file committed with the PR | eval | not proven |
+| R27 | Parse eval suite run by the `eval-analyst` agent on the shipping model: unflagged sets exactly right ≥ 98% of all unflagged sets, swapped weight and reps = 0; the run's result file committed with the PR | eval | not proven |
+| R28 | Service tests: two concurrent parse requests record one model call and one `coach_runs` row; a save landing mid-parse leaves the parse unstored; a save with an old version is refused. `ApexCoreTests`: a refused save stays in the device as a draft | integration · unit | not proven |
+| R29 | Service test: Finish on a note stamps `finished_at` and duration and writes the completion the analytics read uses; an unfinished note is returned as the open session; a note emptied before Finish leaves no event | integration | not proven |
+| R30 | Service tests: event delete removes the note; tracker cancel keeps `raw_text` and clears the parse; detach re-keys the note with its logs; open-flags read returns nothing for a deleted workout | integration | not proven |
 
 ## Beyond the gate
 - **The parse eval (R27)** spends model tokens and is not part of
@@ -49,7 +52,7 @@ so the proof is decided before anyone is tempted to fit it to the result.
 - **Live-stack check.** After M3, the `app-verifier` agent parses one note
   against the local stack with a real key and reads the rows back.
 - **Device run (M7).** Shane, three real sessions on TestFlight, with the
-  counts `plan.md` names. The 20% rule in R11 and the thresholds in R27 are
+  counts `plan.md` names. The record rule in R11 and the thresholds in R27 are
   revisited against those counts.
 
 ## Done means
