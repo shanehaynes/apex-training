@@ -775,7 +775,12 @@ const mergeExercisesTool: McpToolDef = {
     const defs = (await fetchDefinitionRows(supabase, userId)).map(rowToDefinition);
     const resolve = (key: 'duplicate' | 'keep') => {
       const name = requireString(args, key);
-      const def = matchDefinitionByName(name, defs);
+      // The entry of that name before any entry that has it as an alias: a merge
+      // that stopped partway has already given the duplicate's name to the kept
+      // entry, and the second run must still find the duplicate.
+      const wanted = name.trim().replace(/\s+/g, ' ').toLowerCase();
+      const def = defs.find(d => d.canonicalName.trim().replace(/\s+/g, ' ').toLowerCase() === wanted)
+        ?? matchDefinitionByName(name, defs);
       if (!def) throw new ToolInputError(`No library exercise named "${name}" — resolve names with search_exercises.`);
       return def;
     };

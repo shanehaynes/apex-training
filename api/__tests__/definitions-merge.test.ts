@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { createClient } from '@supabase/supabase-js';
 import { mergeDefinitions } from '../_lib/services/definitions.js';
 import { MCP_WRITE_TOOLS } from '../_lib/mcp/connectorRegistry';
 import { buildAliasIndex, canonicalNameOf } from '../../src/lib/schedule/definitions.js';
@@ -10,7 +11,7 @@ import { buildAliasIndex, canonicalNameOf } from '../../src/lib/schedule/definit
 type Row = Record<string, unknown>;
 type Tables = Record<string, Row[]>;
 
-function fakeAdmin(tables: Tables, opts: { failUpdateOn?: string } = {}) {
+function fakeAdmin(tables: Tables, opts: { failUpdateOn?: string; failInsertOn?: string } = {}) {
   const writes: { table: string; kind: string }[] = [];
   let failing = opts.failUpdateOn;
 
@@ -30,7 +31,7 @@ function fakeAdmin(tables: Tables, opts: { failUpdateOn?: string } = {}) {
           return { data: null, error: { message: 'boom' } };
         }
         for (const r of matched) Object.assign(r, action.patch);
-        return { data: matched.map(r => ({ ...r })), error: null };
+        return { data: matched.map(r => ({ ...r })), count: matched.length, error: null };
       }
       tables[table] = rows().filter(r => !matched.includes(r));
       return { data: null, error: null };
@@ -40,12 +41,19 @@ function fakeAdmin(tables: Tables, opts: { failUpdateOn?: string } = {}) {
       select: () => api,
       update: (patch: Row) => { action = { kind: 'update', patch }; return api; },
       delete: () => { action = { kind: 'delete' }; return api; },
-      insert: async (row: Row) => { writes.push({ table, kind: 'insert' }); rows().push({ ...row }); return { error: null }; },
+      insert: async (row: Row) => {
+        writes.push({ table, kind: 'insert' });
+        if (opts.failInsertOn === table) return { error: { message: 'boom' } };
+        rows().push({ ...row });
+        return { error: null };
+      },
       eq: (key: string, value: unknown) => { filters.push(r => r[key] === value); return api; },
       in: (key: string, values: unknown[]) => { filters.push(r => values.includes(r[key])); return api; },
-      contains: (key: string, wanted: { definitionId: string }[]) => {
+      contains: (key: string, json: string) => {
+        // The service must send JSON text (see the request-shape test below).
+        const wanted = (JSON.parse(json) as { definitionId: string }[])[0].definitionId;
         filters.push(r => Array.isArray(r[key]) &&
-          (r[key] as { definitionId?: string }[]).some(e => e?.definitionId === wanted[0].definitionId));
+          (r[key] as { definitionId?: string }[]).some(e => e?.definitionId === wanted));
         return api;
       },
       order: () => api,
@@ -68,6 +76,7 @@ function library(): Tables {
       { user_id: U, id: 'single-legs-calf-raise', canonical_name: 'Single Legs Calf Raise', aliases: ['One Leg Calf Raise', 'calf raises (single leg)'], category: 'strength', log_fields: [], technique_notes: 'old cue', archived_at: null },
       { user_id: U, id: 'calf-hold', canonical_name: 'Single Leg Calf Raise Hold', aliases: [], category: 'strength', log_fields: ['duration'], archived_at: null },
       { user_id: U, id: 'calf-reps', canonical_name: 'Calf Raises', aliases: [], category: 'strength', log_fields: ['reps', 'weight'], archived_at: null },
+      { user_id: U, id: 'boulder', canonical_name: 'Bouldering', aliases: [], category: 'climbing', log_fields: [], archived_at: null },
       { user_id: 'someone-else', id: 'single-legs-calf-raise', canonical_name: 'Single Legs Calf Raise', aliases: [], category: 'strength', log_fields: [], archived_at: null },
     ],
     workout_set_logs: [
@@ -104,9 +113,9 @@ describe('mergeDefinitions', () => {
     const result = await mergeDefinitions(client, U, DUP, KEPT, 'user');
     expect(result.ok).toBe(true);
     const kept = tables.exercise_definitions.find(d => d.user_id === U && d.id === KEPT)!;
-    // The kept entry's own name, which the duplicate carried as an alias, is not added.
-    expect(kept.aliases).toEqual(['SL Calf Raise', 'Single Legs Calf Raise', 'One Leg Calf Raise']);
-    if (result.ok) expect(result.value.aliases_added).toEqual(['Single Legs Calf Raise', 'One Leg Calf Raise']);
+    // A casing variant of the kept name is kept too: history fetches match spellings exactly.
+    expect(kept.aliases).toEqual(['SL Calf Raise', 'Single Legs Calf Raise', 'One Leg Calf Raise', 'calf raises (single leg)']);
+    if (result.ok) expect(result.value.aliases_added).toEqual(['Single Legs Calf Raise', 'One Leg Calf Raise', 'calf raises (single leg)']);
   });
 
   it('history reads as one', async () => {
@@ -153,6 +162,7 @@ describe('mergeDefinitions', () => {
     await mergeDefinitions(client, U, DUP, KEPT, 'ai');
     expect(mine(tables.exercise_definitions).map(d => d.id)).not.toContain(DUP);
     const [removed, updated] = tables.definition_mutations_log;
+    expect(tables.definition_mutations_log).toHaveLength(2);
     expect(removed).toMatchObject({ operation: 'delete', definition_id: DUP, definition_name: 'Single Legs Calf Raise', triggered_by: 'ai' });
     expect(removed.diff).toMatchObject({
       merged_into: KEPT,
@@ -177,6 +187,7 @@ describe('mergeDefinitions', () => {
       ['a kept entry that does not exist', DUP, 'no-such-entry', 404],
       ['the same entry twice', KEPT, KEPT, 400],
       ['entries that log different things', 'calf-hold', 'calf-reps', 409],
+      ['entries in different categories', DUP, 'boulder', 409],
     ];
     for (const [name, duplicate, kept, status] of cases) {
       it(name, async () => {
@@ -210,9 +221,34 @@ describe('mergeDefinitions', () => {
       expect(second.value.moved).toEqual({ set_logs: 0, cardio_logs: 0, events: 2, templates: 1 });
     }
     const kept = tables.exercise_definitions.find(d => d.user_id === U && d.id === KEPT)!;
-    expect(kept.aliases).toEqual(['SL Calf Raise', 'Single Legs Calf Raise', 'One Leg Calf Raise']);
+    expect(kept.aliases).toEqual(['SL Calf Raise', 'Single Legs Calf Raise', 'One Leg Calf Raise', 'calf raises (single leg)']);
     expect(mine(tables.exercise_definitions).map(d => d.id)).not.toContain(DUP);
     expect(mine(tables.workout_events).flatMap(refs)).not.toContain(DUP);
+  });
+
+  it('keeps the duplicate when its record cannot be written', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { client, tables } = fakeAdmin(library(), { failInsertOn: 'definition_mutations_log' });
+    const result = await mergeDefinitions(client, U, DUP, KEPT, 'user');
+    expect(result).toMatchObject({ ok: false, status: 500 });
+    expect(mine(tables.exercise_definitions).map(d => d.id)).toContain(DUP);
+    spy.mockRestore();
+  });
+
+  it('asks PostgREST for jsonb containment, not an array literal', async () => {
+    const urls: string[] = [];
+    const fetchStub = async (input: unknown) => {
+      urls.push(decodeURIComponent(String(input)));
+      const body = String(input).includes('exercise_definitions')
+        ? library().exercise_definitions.filter(d => d.user_id === U && (d.id === DUP || d.id === KEPT))
+        : [];
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', 'content-range': '*/0' } });
+    };
+    const real = createClient('http://stack.test', 'key', { global: { fetch: fetchStub as never } });
+    await mergeDefinitions(real as never, U, DUP, KEPT, 'user');
+    const reads = urls.filter(u => u.includes('=cs.'));
+    expect(reads).toHaveLength(6);
+    for (const url of reads) expect(url).toContain(`=cs.[{"definitionId":"${DUP}"}]`);
   });
 });
 
@@ -231,6 +267,16 @@ describe('merge_exercises tool', () => {
     expect(result.message).toContain('2 logged sets');
     expect(mine(tables.exercise_definitions).map(d => d.id)).not.toContain(DUP);
     expect(tables.definition_mutations_log[0]).toMatchObject({ triggered_by: 'ai' });
+  });
+
+  it('finds the duplicate by name again after a run that stopped partway', async () => {
+    const { client, tables } = fakeAdmin(library(), { failUpdateOn: 'workout_events' });
+    const names = { duplicate: 'Single Legs Calf Raise', keep: 'Calf Raises (single leg)' };
+    await expect(tool.run(client, U, names)).rejects.toThrow(/run it again/);
+    // The kept entry now carries the duplicate's name as an alias, and sorts first.
+    const result = await tool.run(client, U, names) as Row;
+    expect(result).toMatchObject({ ok: true, merged_name: 'Single Legs Calf Raise' });
+    expect(mine(tables.exercise_definitions).map(d => d.id)).not.toContain(DUP);
   });
 
   it('refuses a name the library does not have, and a pair that logs different things', async () => {

@@ -20,7 +20,7 @@ export interface DefinitionMutationLogEntry {
 async function logDefinitionMutation(
   supabase: Admin,
   userId: string,
-  operation: 'create' | 'update' | 'archive' | 'unarchive' | 'delete',
+  operation: 'create' | 'update' | 'archive' | 'unarchive',
   definitionId: string,
   log: DefinitionMutationLogEntry,
 ): Promise<void> {
@@ -138,9 +138,6 @@ const PLAN_TABLES = ['workout_events', 'workout_templates'] as const;
 const REPOINT_PAGE = 200;
 const REPOINT_MAX_PAGES = 50;
 
-const sameSpelling = (a: string, b: string) =>
-  a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
-
 /** The section's entries with every reference to `from` pointed at `to`. */
 function repointEntries(value: unknown, from: string, to: string): unknown[] {
   if (!Array.isArray(value)) return [];
@@ -166,7 +163,9 @@ async function repointPlans(
         .from(table)
         .select('id,warmup,exercises,cooldown')
         .eq('user_id', userId)
-        .contains(section, [{ definitionId: from }])
+        // A JSON string, not an array: postgrest-js writes an array argument as a
+        // Postgres array literal, which is not jsonb containment.
+        .contains(section, JSON.stringify([{ definitionId: from }]))
         .limit(REPOINT_PAGE);
       if (error) return fail(500, `Merge stopped reading ${table}; run it again to finish`);
       const rows = data ?? [];
@@ -180,6 +179,7 @@ async function repointPlans(
         touched.add(row.id);
       }
       if (rows.length < REPOINT_PAGE) break;
+      if (page === REPOINT_MAX_PAGES - 1) return fail(500, `Merge moved part of ${table}; run it again to finish`);
     }
   }
   return succeed(touched.size);
@@ -212,6 +212,11 @@ export async function mergeDefinitions(
   const kept = (found ?? []).find(d => d.id === keptId);
   if (!duplicate || !kept) return fail(404, `No library entry "${!duplicate ? duplicateId : keptId}"`);
 
+  // Category decides how analytics reads a row (a strength set filed under a
+  // climbing entry would be counted as a pitch), so the two must share it.
+  if (duplicate.category !== kept.category) {
+    return fail(409, `"${duplicate.canonical_name}" is ${duplicate.category} and "${kept.canonical_name}" is ${kept.category}; they log different things, so their histories cannot be one`);
+  }
   // An entry that declares no log fields logs whatever was typed, so it cannot
   // be judged; two that both declare them must agree.
   const fieldsOf = (row: ExerciseDefinitionRow) => [...(row.log_fields ?? [])].sort().join(',');
@@ -223,7 +228,9 @@ export async function mergeDefinitions(
   const before = kept.aliases ?? [];
   const aliases = [...before];
   for (const name of [duplicate.canonical_name, ...(duplicate.aliases ?? [])]) {
-    if (sameSpelling(name, kept.canonical_name) || aliases.some(a => sameSpelling(a, name))) continue;
+    // Exact comparison on purpose: history fetches match exercise_name exactly
+    // against these spellings, so a casing variant is a spelling worth keeping.
+    if (name === kept.canonical_name || aliases.includes(name)) continue;
     aliases.push(name);
   }
   const aliasesAdded = aliases.slice(before.length);
@@ -239,14 +246,14 @@ export async function mergeDefinitions(
   // 2. Logged rows. exercise_name stays as written; only the reference moves.
   const moved = { set_logs: 0, cardio_logs: 0, events: 0, templates: 0 };
   for (const [table, key] of [['workout_set_logs', 'set_logs'], ['workout_cardio_logs', 'cardio_logs']] as const) {
-    const { data, error } = await supabase
+    // Counted by the database: returned rows are capped (max_rows), a count is not.
+    const { count, error } = await supabase
       .from(table)
-      .update({ definition_id: keptId })
+      .update({ definition_id: keptId }, { count: 'exact' })
       .eq('user_id', userId)
-      .eq('definition_id', duplicateId)
-      .select('id');
+      .eq('definition_id', duplicateId);
     if (error) return fail(500, `Merge stopped updating ${table}; run it again to finish`);
-    moved[key] = (data ?? []).length;
+    moved[key] = count ?? 0;
   }
 
   // 3. Planned workouts and templates.
@@ -256,7 +263,19 @@ export async function mergeDefinitions(
     moved[key] = result.value;
   }
 
-  // 4. The duplicate itself, last.
+  // 4. The record of what is about to go, before it goes: this row is the only
+  // copy of the duplicate's notes and defaults, so the delete waits for it.
+  const { error: logErr } = await supabase.from('definition_mutations_log').insert({
+    user_id: userId,
+    operation: 'delete',
+    definition_id: duplicateId,
+    definition_name: duplicate.canonical_name,
+    diff: { merged_into: keptId, before: duplicate, moved } as unknown as Json,
+    ...(triggeredBy === 'ai' || triggeredBy === 'user' ? { triggered_by: triggeredBy } : {}),
+  });
+  if (logErr) return fail(500, 'Merge moved everything but could not record the duplicate; run it again to finish');
+
+  // 5. The duplicate itself, last.
   const { error: deleteErr } = await supabase
     .from('exercise_definitions')
     .delete()
@@ -264,11 +283,6 @@ export async function mergeDefinitions(
     .eq('id', duplicateId);
   if (deleteErr) return fail(500, 'Merge moved everything but could not remove the duplicate; run it again to finish');
 
-  await logDefinitionMutation(supabase, userId, 'delete', duplicateId, {
-    definition_name: duplicate.canonical_name,
-    diff: { merged_into: keptId, before: duplicate, moved } as unknown as Json,
-    triggered_by: triggeredBy,
-  });
   await logDefinitionMutation(supabase, userId, 'update', keptId, {
     definition_name: kept.canonical_name,
     diff: { merged_from: duplicateId, before: { aliases: before }, after: { aliases } } as unknown as Json,

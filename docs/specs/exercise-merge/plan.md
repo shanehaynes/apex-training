@@ -23,9 +23,8 @@ join itself is step one below; the rest keeps ids consistent.
 2. Re-point `definition_id` on `workout_set_logs` and `workout_cardio_logs`.
 3. Re-point `definitionId` inside the `warmup`, `exercises` and `cooldown` JSON
    of `workout_events` and `workout_templates`, and bump their `updated_at`.
-4. Delete the duplicate's row.
-5. Log `delete` on the duplicate (its row and the counts) and `update` on the
-   kept entry.
+4. Log `delete` on the duplicate (its row and the counts). This must succeed.
+5. Delete the duplicate's row, then log `update` on the kept entry.
 
 The duplicate is deleted, not archived: the alias index gives a spelling to the
 last entry that claims it, so an archived duplicate would still compete for its
@@ -58,9 +57,23 @@ Delivers: R1, R2, R3, R4, R5, R6, R7, R8
 - The duplicate's technique notes and defaults are dropped from the library and
   kept in the log row.
 
+- From the review: aliases are compared exactly, not case-insensitively, since
+  history fetches match `exercise_name` exactly against the spellings; category
+  must match as well as log fields; the log row is written before the delete;
+  the tool resolves a name to the entry of that name before any entry holding
+  it as an alias, so a stopped merge can be run again by name.
+- Not done: an `event_mutations_log` row per rewritten workout (Coach activity
+  shows the merge as two library changes); detecting an alias a third entry
+  also claims; counts on a re-run are that run's only.
+
 ## Session log
-- 2026-12-15 · M1 built. Not verified: against the local Supabase stack (the
-  tests use an in-memory fake); the two merges in Shane's production library,
+- 2026-12-15 · M1 built and reviewed. The review caught a malformed
+  containment filter that would have stopped every real merge after the logs
+  had moved; fixed, with a test that reads the request the real client builds.
+  Not verified: against the local Supabase stack (the tests use an in-memory
+  fake plus that request-shape test); an iOS device holding a queued set for
+  the deleted entry, or a cached copy of it; a web tab open during a merge;
+  merging into an archived entry; the two merges in Shane's production library,
   which wait for this to deploy.
 
 ## Learned

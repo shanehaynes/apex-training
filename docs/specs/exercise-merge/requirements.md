@@ -25,10 +25,12 @@ RDL", each pair splitting one exercise's sessions.
 - **R3** Every logged set and cardio row, and every planned workout and template
   entry, that referenced the duplicate references the kept entry.
 - **R4** The duplicate is removed from the library. Its full row, and the counts
-  of what moved, are written to the definition mutation log.
+  of what moved, are written to the definition mutation log first; if that record
+  cannot be written the duplicate is not removed.
 - **R5** A merge is refused, changing nothing, when: either entry does not exist
-  for this athlete; both names resolve to the same entry; or the two entries log
-  different things (one by weight and reps, the other by time).
+  for this athlete; both names resolve to the same entry; the two entries are in
+  different categories; or they declare different log fields (one by weight and
+  reps, the other by time).
 - **R6** A merge interrupted partway can be run again and finishes; running the
   steps twice moves nothing twice.
 - **R7** The connector exposes the merge as one write tool, marked destructive,
