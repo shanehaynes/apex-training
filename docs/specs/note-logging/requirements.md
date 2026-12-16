@@ -1,0 +1,262 @@
+# Note logging — requirements
+
+What exists when this feature ships, and why it is worth building.
+
+## Goal
+An athlete logs a strength workout by typing a free-form note, the way they
+would in a notes app, and Apex turns it into the same structured session the
+tracker writes: sets, exercise notes, scores, PRs and analytics. Nothing is
+structured while they train. It serves `MISSION.md` Article II (the fewest
+decisions between intent and done) and Article III (the note takes whatever
+shape the workout had), and is bound by Articles VI and VII: every number comes
+from the athlete's own text, read by code, and an uncertain reading counts
+toward nothing until the athlete confirms it.
+
+The reason is Shane's own use (2026-12-10): he logs gym sessions in Apple Notes
+because picking exercises and filling set rows mid-workout costs more than the
+structure returns when time is short.
+
+## Who and when
+- An athlete with a coach key, in the gym, between sets: opens Apex, types a
+  line, puts the phone down.
+- The same athlete leaving the gym: taps Finish and walks out. They may never
+  open the review.
+- The same athlete later: opens the session and resolves what Apex marked.
+- An athlete who typed a workout Apex has no template for (a chipper, a timed
+  circuit): it is saved as its own workout, not forced into set rows.
+
+## Requirements
+Each is observable and testable. `validation.md` proves every one; `plan.md`
+says which milestone delivers it. "The note" is the raw text the athlete typed;
+"the parse" is the structure derived from it.
+
+### The note is the record
+- **R1** A note's raw text is stored server-side against its session, is never
+  modified by a parse, and is returned unchanged by the account export. Deleting
+  the account deletes it.
+- **R2** A note is saved as text on every pause in typing and survives a force
+  quit. On iOS it saves with no network and syncs through the write queue.
+- **R3** After Finish the note stays editable. Editing it and finishing again
+  re-parses it. A line is the same line when its exercise, its text and its
+  position among identical lines under that exercise are all unchanged; such a
+  line keeps its structure and any confirmation the athlete gave it. A changed
+  line's sets are replaced, a deleted line's sets are removed from the logs, and
+  changing an exercise's name moves its lines to the new exercise as unconfirmed.
+
+### Parsing
+- **R4** Finish sends the note to the model on the athlete's own Anthropic key,
+  in one call, through one server handler. No client calls Anthropic and no
+  client holds the key.
+- **R5** The model returns positions in the note (which characters are an
+  exercise name, a weight, a rep count, a duration, a set count, a comment),
+  never a number. Code reads every weight, rep count, duration, distance and
+  score out of the note's own characters. A parse that points outside the note,
+  at overlapping ranges, or at text that is not a number where one is required
+  is rejected for that line.
+- **R6** Code expands shorthand the positions describe: `65x5 for 3` and `3x12`
+  at one weight each become that many sets; `185x5, 5, 5` becomes three sets at
+  185; `100/120/120 x 5` becomes one set at each weight; a rep count with no
+  weight (`20 for 3`, `x4`) becomes sets with no weight.
+- **R7** Which exercise a line belongs to is decided in code, by matching the
+  typed name (or the plan header the line sits under) against the athlete's
+  library names and aliases, in this order, stopping at the first that yields
+  exactly one entry:
+  1. the same words: case, spacing, punctuation, plurals and word order ignored,
+     known abbreviations expanded (`SL`, `DB`, `BB`, `w`), filler words dropped;
+  2. the same words allowing one mistyped letter in a word of five or more;
+  3. every typed word contained in one entry's name, or every word of one
+     entry's name contained in the typed name, when the typed name has at least
+     two words ("Single Overhead Press" and "Overhead Press Single Arm").
+  A name that reaches no entry, or more than one at the same step, is flagged.
+  The model may propose an entry for such a name; the proposal is only ever a
+  suggestion on the flagged line (R16), never a resolution. Once the athlete
+  resolves a name it is an alias and matches at step 1 from then on.
+- **R8** Text that is not a set, score or exercise name is kept: as the
+  exercise's note when it sits on that exercise's lines, otherwise as the
+  session note. No character of the note is discarded without being shown in the
+  review.
+- **R9** A typed workout with a whole-session result (a time, rounds, reps) is
+  saved with that score on the session, using the scoring fields the tracker
+  already writes.
+- **R10** Every parse writes one `coach_runs` row naming the surface, model and
+  prompt version, and is rate limited per athlete.
+
+### Confidence
+- **R11** A line is flagged, by rules in code, when any of these holds: its
+  exercise does not resolve to one library entry (R7); a number on it was
+  assigned to nothing; its positions were rejected (R5); the model marked it
+  ambiguous; a number was given a role the exercise does not log (a weight on an
+  exercise logged by reps alone); or one of its sets would be a new record for
+  that exercise by any measure the PR code computes, which includes every set of
+  an exercise with no history. A record therefore never comes from a note
+  without the athlete's confirmation.
+- **R12** Unflagged sets are written to the session's logs at Finish with no
+  further action from the athlete, and count toward analytics at once.
+- **R13** Flagged sets are written to no log table. They exist only in the
+  stored parse until the athlete confirms or corrects them, so no PR, analytics
+  tile or coach read can see them.
+- **R14** If the parse fails or times out, the session exists with its note and
+  no log rows, its parse is marked failed, and a later Finish parses it. A parse
+  left pending for more than five minutes is treated as failed. Nothing the
+  athlete typed is lost.
+
+### Review
+- **R15** The finished session shows the whole workout as structured sets, with
+  every flagged line marked and unflagged lines unmarked. It is not a list of
+  flagged lines only. Where a name matched by anything but the same words (R7
+  steps 2 and 3), the library name is shown beside what was typed.
+- **R16** A flagged line for an unknown exercise offers the closest library
+  entries and "New exercise". Choosing either resolves the line, writes its sets
+  to the logs, and saves the typed name as an alias, so the same name resolves
+  without a flag in every later note.
+- **R17** The Coach tab lists every unresolved flag across sessions, each
+  linking to its line. The list is empty when none remain. It carries no badge
+  count and sends no notification.
+- **R18** The review shows "Note" to return to the raw text.
+
+### The note screen (iOS)
+- **R19** The Note tab opens on today's note with the keyboard up: the planned
+  workout's note when today has one (the earliest unfinished one when it has
+  several), a blank note when it does not. "Today" is the date in the athlete's
+  saved time zone.
+- **R20** A planned workout's note opens with one header per planned exercise
+  and, under each, that exercise's last session and best of the past year. Both
+  are computed by the API, as every number a client shows is, and neither is
+  part of the note's saved text.
+- **R21** A line that names an exercise the plan did not becomes its own
+  exercise. No notation is required of the athlete.
+- **R22** Finish is in the top bar, not above the keyboard, and asks for no
+  confirmation.
+- **R23** Every past calendar entry logged this way opens its note and review;
+  every future planned entry opens as its prefilled note.
+
+### Navigation and settings (iOS)
+- **R24** With a coach key saved, the tab bar is Note, Schedule, Coach,
+  Analytics. The profile is an icon in the same corner of all four, replaced by
+  Finish while the note's keyboard is up.
+- **R25** Without a coach key there is no Note tab and no way to reach the note
+  screen. The existing tracker is unchanged and reachable for every athlete,
+  with or without a key.
+- **R26** The profile page has a switch, on by default, for coach comments after
+  a session. Off, finishing a note makes exactly one model call (the parse).
+
+### Proof of the parser
+- **R27** A parse eval suite built from real notes runs in the eval harness. A
+  prompt or model change to the parse ships only when, across the suite: at
+  least 98% of unflagged sets match the hand-labelled truth exactly (exercise,
+  weight, reps or duration), and no unflagged set carries a weight and rep count
+  swapped.
+
+### Consistency with the rest of the session
+- **R28** A session has one parse in flight at a time. Two Finish requests for
+  the same text make one model call. Every save carries the version of the text
+  it edited; a save based on an older version is refused and the device keeps
+  its text as an unsent draft. A parse is stored only if the text it read is
+  still the current version.
+- **R29** Finish completes the session exactly as the tracker's Finish does: it
+  stamps the finish time and duration and marks the workout complete. A note not
+  yet finished is the athlete's open session, and the existing prompt for a
+  session that runs far past plan applies to it. A blank note mints its workout
+  on the first save that has text; a note emptied before any Finish is removed
+  with the workout it minted.
+- **R30** Every path that deletes, cancels or re-keys a session treats the note
+  as part of it: deleting the workout deletes its note; cancelling the session
+  in the tracker keeps the note's text and clears its parse; detaching one
+  occurrence of a recurring workout moves the note with its logs.
+
+### Supersets
+- **R31** Two or more exercises typed on consecutive lines, set off from the rest
+  of the note by blank lines, are saved as one superset, decided in code from
+  the blank lines alone. A note with no blank lines has no supersets. The review
+  shows each superset as a group and offers "Ungroup"; ungrouping changes no set.
+- **R32** The first time the note screen opens it shows one dismissible line
+  saying that exercises typed together with no blank line between them are
+  saved as a superset. It is not shown again.
+
+### The athlete's shorthand
+A convention is one sentence, in the athlete's own words, saying what a piece of
+their shorthand means ("a number in brackets is sets done back to back each
+round").
+- **R33** A line flagged for a number assigned to nothing, or marked ambiguous
+  by the model, offers "What does this mean?". The athlete's answer re-reads
+  that one line and shows the result; nothing is saved until they confirm it.
+  Confirming writes the line's sets and stores the answer as a convention, with
+  that line as its example. Apex never writes a convention itself and never
+  infers one from a correction.
+- **R34** Every later parse is given the athlete's conventions. The model still
+  returns positions only (R5); a convention changes which role a number gets,
+  never a digit, and code does the arithmetic: two set counts on one line
+  multiply, so `10x10 (3) for 3` under the convention above is nine sets of 10
+  at 10. A line read with a convention is unflagged unless another rule in R11
+  holds, and the review names the convention on that line.
+- **R35** The profile page lists the athlete's conventions, each with its
+  example line, and each can be edited or deleted. Deleting one changes no saved
+  set; it stops applying from the next parse. An athlete holds at most 20, of at
+  most 200 characters each. They are in the account export and removed with the
+  account.
+
+## Out of scope
+- A note screen on the web. The API serves any client; the web UI is a later
+  feature.
+- Apex paying for parsing. It stays on the athlete's key (Shane, 2026-12-14);
+  the managed tier is the `TECHSTACK.md` exit.
+- Structuring a note while the athlete types, and any deterministic parser as a
+  first pass. One model pass at Finish (Shane, 2026-12-13).
+- Reusing the W17 voice grammar. It is Swift in `ApexCore`; parsing is
+  server-side TypeScript.
+- Finishing automatically on idle or on leaving the app.
+- Importing notes from Apple Notes, a share extension, or pasting old notes in
+  bulk.
+- Changing the tracker, the calendar's data model, or analytics.
+- New kinds of proactive coach comment. The post-workout summary and the nightly
+  reflection exist; this feature adds only the open-flags list (R17).
+- A notation for delineating workouts.
+- Conventions Apex proposes or infers, and conventions shared between athletes.
+  Each athlete's are their own words (R33).
+
+## Open questions
+Each needs Shane before the milestone named.
+
+1. **Roadmap.** This is not in `ROADMAP.md` Now. Does it enter Now, and in place
+   of what? (Before M1. The spec was written at Shane's request; building it is
+   a roadmap change, which is held.)
+2. **Privacy.** `legal/privacy-v2.md` §4.1 lists what reaches Anthropic. A raw
+   note is a new item there, and so are the athlete's conventions (R34), sent
+   with it. Does it ride the privacy-v3 bump W16 already needs,
+   or take its own? (Before any build that can send a note reaches TestFlight.)
+3. **Article VI.** R5 keeps the model from writing a digit: it points, code
+   reads. It does not keep the model from deciding what a digit means (weight or
+   reps); R7, R11 and question 8 bound that. Is this reading of "a model
+   producing a number the athlete will rely on" accepted, and should
+   `TECHSTACK.md` say so? (Before M3.)
+4. **Article VII.** R12 saves unflagged sets with no confirmation, on the ground
+   that the athlete typed them and tapped Finish. Is Finish the confirmation?
+   (Before M3.)
+5. **Which model parses.** Recommended: the cheapest model in the coach catalog
+   that passes R27, fixed, with no new setting; the alternative is the athlete's
+   chosen coach model. (Before M3.)
+6. **The corpus.** R27 needs at least 20 of Shane's real gym notes, unedited.
+   (Before M3.)
+7. **Navigation for those who did not ask.** R24 changes the landing tab for
+   every athlete with a key, including ones who only wanted the coach; the
+   Mission's "will not" list names making an athlete adopt a feature they did
+   not ask for. Is a key enough, or does the Note tab need its own switch? And
+   should keyless athletes get the corner profile icon too, so there is one
+   layout? (Before M6.)
+8. **Records wait for a tap.** R11 holds every set that would be a record until
+   the athlete confirms it. The digits are always the athlete's own (R5), but
+   which number is the weight is the model's reading, and R27 tolerates 2% of
+   unflagged sets being wrong. This is stricter than "save it all
+   automatically"; the alternative is to accept that a misread can become a PR.
+   (Before M2.)
+9. **A convention applies silently.** R34 saves a line read with a convention
+   without a flag, naming the convention in the review. A convention worded too
+   broadly ("a number in brackets") can then misread a later line that used
+   brackets for something else, and only the record rule (R11) and the label
+   stand in the way. The alternative is to flag every such line until the
+   convention has been confirmed on, say, three notes. Recommended: no flag;
+   M7's counts say whether that holds. (Before M3.)
+10. **Duplicate library entries.** The library has near-duplicates that split
+    one exercise's history (`corpus/note-01.md`). Tolerant matching makes the
+    split visible: a typed name lands on whichever duplicate matches first.
+    Merging entries is outside this feature; should it come first? (Before M7.)
