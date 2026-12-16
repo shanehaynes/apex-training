@@ -173,6 +173,28 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
   saying that exercises typed together with no blank line between them are
   saved as a superset. It is not shown again.
 
+### The athlete's shorthand
+A convention is one sentence, in the athlete's own words, saying what a piece of
+their shorthand means ("a number in brackets is sets done back to back each
+round").
+- **R33** A line flagged for a number assigned to nothing, or marked ambiguous
+  by the model, offers "What does this mean?". The athlete's answer re-reads
+  that one line and shows the result; nothing is saved until they confirm it.
+  Confirming writes the line's sets and stores the answer as a convention, with
+  that line as its example. Apex never writes a convention itself and never
+  infers one from a correction.
+- **R34** Every later parse is given the athlete's conventions. The model still
+  returns positions only (R5); a convention changes which role a number gets,
+  never a digit, and code does the arithmetic: two set counts on one line
+  multiply, so `10x10 (3) for 3` under the convention above is nine sets of 10
+  at 10. A line read with a convention is unflagged unless another rule in R11
+  holds, and the review names the convention on that line.
+- **R35** The profile page lists the athlete's conventions, each with its
+  example line, and each can be edited or deleted. Deleting one changes no saved
+  set; it stops applying from the next parse. An athlete holds at most 20, of at
+  most 200 characters each. They are in the account export and removed with the
+  account.
+
 ## Out of scope
 - A note screen on the web. The API serves any client; the web UI is a later
   feature.
@@ -189,6 +211,8 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
 - New kinds of proactive coach comment. The post-workout summary and the nightly
   reflection exist; this feature adds only the open-flags list (R17).
 - A notation for delineating workouts.
+- Conventions Apex proposes or infers, and conventions shared between athletes.
+  Each athlete's are their own words (R33).
 
 ## Open questions
 Each needs Shane before the milestone named.
@@ -197,7 +221,8 @@ Each needs Shane before the milestone named.
    of what? (Before M1. The spec was written at Shane's request; building it is
    a roadmap change, which is held.)
 2. **Privacy.** `legal/privacy-v2.md` §4.1 lists what reaches Anthropic. A raw
-   note is a new item there. Does it ride the privacy-v3 bump W16 already needs,
+   note is a new item there, and so are the athlete's conventions (R34), sent
+   with it. Does it ride the privacy-v3 bump W16 already needs,
    or take its own? (Before any build that can send a note reaches TestFlight.)
 3. **Article VI.** R5 keeps the model from writing a digit: it points, code
    reads. It does not keep the model from deciding what a digit means (weight or
@@ -224,12 +249,13 @@ Each needs Shane before the milestone named.
    unflagged sets being wrong. This is stricter than "save it all
    automatically"; the alternative is to accept that a misread can become a PR.
    (Before M2.)
-9. **Learning an athlete's shorthand.** In `corpus/note-01.md`, `10x10 (3) for 3`
-   means three back-to-back sets, three times: nine sets. Nothing on the page
-   says so, so R11 flags the `(3)` as a number assigned to nothing, in every
-   note, forever. Recommended: when the athlete corrects such a line they can
-   say what the shorthand means, Apex stores it as one of their conventions, and
-   later parses are given the list. Not yet a requirement. (Before M3.)
+9. **A convention applies silently.** R34 saves a line read with a convention
+   without a flag, naming the convention in the review. A convention worded too
+   broadly ("a number in brackets") can then misread a later line that used
+   brackets for something else, and only the record rule (R11) and the label
+   stand in the way. The alternative is to flag every such line until the
+   convention has been confirmed on, say, three notes. Recommended: no flag;
+   M7's counts say whether that holds. (Before M3.)
 10. **Duplicate library entries.** The library has near-duplicates that split
     one exercise's history (`corpus/note-01.md`). Tolerant matching makes the
     split visible: a typed name lands on whichever duplicate matches first.

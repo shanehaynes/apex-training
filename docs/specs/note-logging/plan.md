@@ -55,6 +55,12 @@ status, flags and their resolutions, per-line identity), `parse_status`
 `USER_DATA_TABLES` in `account.ts`, so export and delete cover it. The same
 migration adds `note_parse` to the `coach_runs.mode` check.
 
+A second table, `note_conventions`, keyed `(user_id, id)`: `body` (the athlete's
+sentence, at most 200 characters), `example_line`, timestamps; RLS as every
+table, in `USER_DATA_TABLES`. The cap of 20 is enforced in the handler. The
+parse stores which convention ids it was given, so the review can name the one
+a line was read with (R34).
+
 **The grounding library** (`src/lib/notes/`, pure TypeScript, no model): takes a
 note and the model's positions and returns session writes plus flags. It owns
 R5–R9 and R11: bounds and overlap checks, reading digits from the note's
@@ -81,7 +87,11 @@ function):
   `(session, text_version)` before the model is called (R28), and Finish goes
   through the tracker's finish path (R29).
 - `POST /api/notes/resolve` confirms or corrects one flagged line (R16) and
-  writes its sets and the alias.
+  writes its sets and the alias. With a stated meaning (R33) it first answers
+  with a re-read of that one line (one model call, logged as R10 logs a parse)
+  and writes nothing; the confirming call writes the sets and the convention.
+- `PUT` and `DELETE /api/notes/conventions` edit the athlete's list (R35); the
+  list is read through RLS.
 - `GET` of open flags for R17 is a PostgREST read of `workout_notes` through
   RLS, as other client reads are.
 
@@ -105,11 +115,12 @@ the previous one has merged (`scripts/merge-babysit.sh --yes`).
 
 ### M1 — Schema
 Delivers: none (the table R1 and R28 stand on)
-- [ ] `phaseN_workout_notes.sql` creates `workout_notes` with RLS, adds
+- [ ] `phaseN_workout_notes.sql` creates `workout_notes` and
+      `note_conventions` with RLS, adds
       `note_parse` to the `coach_runs.mode` check, and stamps the ledger; `N`
       from `scripts/next-phase.sh`, claimed when the PR opens.
-- [ ] `workout_notes` is in `USER_DATA_TABLES` with its export key; the account
-      export and delete tests cover it.
+- [ ] Both tables are in `USER_DATA_TABLES` with their export keys; the account
+      export and delete tests cover them.
 - [ ] Generated types are regenerated and committed.
 - [ ] Held: applied to production by hand before merge;
       `node scripts/prod-schema-check.mjs` exits 0 after.
@@ -123,14 +134,17 @@ Delivers: R5, R6, R7, R8, R9, R11
 - [ ] Each flag rule in R11 has a case that trips it and one that does not.
 - [ ] Superset grouping from blank lines (R31's rule), with a no-blank-line note
       yielding none; M3 writes the groups and M5 shows them.
+- [ ] Two set counts on one line multiply (R34's arithmetic); M3 supplies the
+      conventions that make the model assign the second one.
 - [ ] Line identity: editing one line leaves the others' identity unchanged;
       renaming a header changes the identity of every line under it; two
       identical lines under one exercise are distinct.
 
 ### M3 — Parse API and its eval
-Builds the server half of R2 (save) and R16 (resolve); each is delivered, with
-its client half, by the iOS milestone named below.
-Delivers: R1, R3, R4, R10, R12, R13, R14, R27, R28, R29, R30
+Builds the server half of R2 (save), R16 (resolve), R33 (stating a meaning) and
+R35 (the list); each is delivered, with its client half, by the iOS milestone
+named below.
+Delivers: R1, R3, R4, R10, R12, R13, R14, R27, R28, R29, R30, R34
 - [ ] The three endpoints above, tested against a fake model client, including a
       model that returns garbage, one that times out, and a replayed request.
 - [ ] Unflagged sets land in the session's logs; flagged sets land in no log
@@ -141,6 +155,9 @@ Delivers: R1, R3, R4, R10, R12, R13, R14, R27, R28, R29, R30
       discards that parse; a stale save is refused.
 - [ ] Deleting the workout, cancelling the session and detaching an occurrence
       each leave the note as R30 says.
+- [ ] A parse is given the athlete's conventions and records which it was
+      given; resolve with a meaning re-reads one line, writes nothing until
+      confirmed, then writes the sets and the convention; the 21st is refused.
 - [ ] A missing key answers with the same error shape the coach uses; the key
       never appears in a response or a log line.
 - [ ] The parse eval suite exists, built from Shane's notes, and the
@@ -160,18 +177,21 @@ Delivers: R2, R19, R20, R21, R22, R32
       keyboard up.
 
 ### M5 — Review and flags (iOS)
-Delivers: R15, R16, R17, R18, R23, R31
+Delivers: R15, R16, R17, R18, R23, R31, R33
 - [ ] The finished session shows structured sets with flagged lines marked, the
       resolve actions, and "Note".
+- [ ] "What does this mean?" on a flagged line: the answer, the re-read shown
+      for confirmation, and the convention named on lines read with one.
 - [ ] The Coach tab's open-flags list, linking to the line; empty state when
       none.
 - [ ] Past and future calendar entries open their note.
 
 ### M6 — Navigation and the switch (iOS)
-Delivers: R24, R25, R26
+Delivers: R24, R25, R26, R35
 - [ ] Tab bar and corner profile icon as R24; no Note tab without a key.
 - [ ] The switch on the profile page; off, a finish makes one model call
       (asserted against the mock server's request log).
+- [ ] The conventions list on the profile page, with edit and delete.
 - [ ] The existing UI smoke test passes for a keyless athlete, unchanged.
 
 ### M7 — Device run
@@ -197,6 +217,8 @@ Shane's, from the design conversation 2026-12-10 to 2026-12-15:
   partly dropped words, so "Overhead Press Single Arm" and "Single Overhead
   Press" are one exercise (2026-12-15). R7's three steps are this session's
   reading of that.
+- Apex learns an athlete's shorthand (2026-12-16): R33 to R35. How it is
+  captured, used and edited is this session's design.
 - iOS navigation: Note, Schedule, Coach, Analytics; profile in the corner.
 - Every calendar entry is a note: past is the log, future is the plan.
 - Coach comments may cost a separate call; an off switch on the profile page.
@@ -223,11 +245,24 @@ This session's, where the requirements left room; each is Shane's to overturn:
 - No new proactive coach surface: the existing summary and reflection cover
   comments, and R17 covers questions.
 - R27's thresholds (98% of unflagged sets exactly right, no swapped pair).
+- A convention is the athlete's own sentence, stored only after they confirm
+  the reading it produced on a real line (R33). Apex infers none: a rule Apex
+  wrote for the athlete and then applied to every later note would change their
+  log without them (Article VII).
+- A convention changes roles, not digits (R34): the model is told the sentence
+  and still returns positions; multiplying set counts is code.
+- A line read with a convention is not flagged (R34), or the feature would
+  remove no taps. Open question 9 names the risk.
 - A stale save is refused, not merged (R28); the device keeps the text.
 - Cancelling a session keeps the note's text (R30), because the note is the
   record; deleting the workout deletes it.
 
 ## Session log
+- 2026-12-16 · Shane: include learning shorthand. Open question 9 became R33
+  (capture on a flagged line, confirmed before it is stored), R34 (given to
+  every parse; roles only; named in the review) and R35 (list, edit, delete,
+  export). A second table, `note_conventions`, joins M1. The new question 9 is
+  whether a convention may apply without a flag.
 - 2026-12-15 · Shane: blank-line pairs are supersets, and `(3)` on line 7 is
   three back-to-back sets, three times (nine sets). Added R31, R32 and open
   question 9 (learning shorthand). A wrong superset changes no number, which is
@@ -255,11 +290,13 @@ This session's, where the requirements left room; each is Shane's to overturn:
 `scripts/next-phase.sh`): table `workout_notes` keyed `(user_id, event_id,
 event_date)` with `raw_text text not null`, `text_version integer not null default 1`, `parse jsonb`, `parse_status text
 not null default 'none'` checked against `none, pending, parsed, failed`,
-`parsed_at`, `parse_model`, `prompt_version`, `created_at`, `updated_at`; RLS
+`parsed_at`, `parse_model`, `prompt_version`, `created_at`, `updated_at`; and
+table `note_conventions` keyed `(user_id, id)` with `body text not null` checked
+at 200 characters, `example_line text`, `created_at`, `updated_at`; RLS
 select and write for the owner, matching `workout_exercise_notes` (phase54) as
 the model to copy; add `note_parse` to `coach_runs_mode_check` the way phase57
 set it; last statement stamps `migration_ledger`
-(`prod-schema-check.mjs --stamp <file>` prints it). Add `workout_notes` to
+(`prod-schema-check.mjs --stamp <file>` prints it). Add both tables to
 `USER_DATA_TABLES` and `EXPORT_ORDER` in `api/_lib/handlers/account.ts` and
 extend `api/__tests__/account.test.ts`. Run `npm run db:reset-local && npm run
 db:types` and commit the types. The PR is held: Shane applies the migration to
