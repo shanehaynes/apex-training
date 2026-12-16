@@ -164,6 +164,15 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
   in the tracker keeps the note's text and clears its parse; detaching one
   occurrence of a recurring workout moves the note with its logs.
 
+### Supersets
+- **R31** Two or more exercises typed on consecutive lines, set off from the rest
+  of the note by blank lines, are saved as one superset, decided in code from
+  the blank lines alone. A note with no blank lines has no supersets. The review
+  shows each superset as a group and offers "Ungroup"; ungrouping changes no set.
+- **R32** The first time the note screen opens it shows one dismissible line
+  saying that exercises typed together with no blank line between them are
+  saved as a superset. It is not shown again.
+
 ## Out of scope
 - A note screen on the web. The API serves any client; the web UI is a later
   feature.
@@ -215,10 +224,12 @@ Each needs Shane before the milestone named.
    unflagged sets being wrong. This is stricter than "save it all
    automatically"; the alternative is to accept that a misread can become a PR.
    (Before M2.)
-9. **Blank lines.** Shane's notes group lines in pairs separated by blank lines
-   (`corpus/note-01.md`). Is a group a superset, to be saved as one, or only
-   spacing? Supersets exist in the data model; this spec does not yet write
-   them. (Before M2.)
+9. **Learning an athlete's shorthand.** In `corpus/note-01.md`, `10x10 (3) for 3`
+   means three back-to-back sets, three times: nine sets. Nothing on the page
+   says so, so R11 flags the `(3)` as a number assigned to nothing, in every
+   note, forever. Recommended: when the athlete corrects such a line they can
+   say what the shorthand means, Apex stores it as one of their conventions, and
+   later parses are given the list. Not yet a requirement. (Before M3.)
 10. **Duplicate library entries.** The library has near-duplicates that split
     one exercise's history (`corpus/note-01.md`). Tolerant matching makes the
     split visible: a typed name lands on whichever duplicate matches first.

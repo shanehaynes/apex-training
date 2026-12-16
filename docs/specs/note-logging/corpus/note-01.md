@@ -32,10 +32,10 @@ Tabatha hangs: 3 min full weight, 5 minutes 70%
 - A bare `x4`, or `20`, is reps with no weight.
 - `100/120/120 x 5` is a weight per set.
 - Brackets hold a comment (`(till I felt…)`) or a number whose meaning is not
-  on the page (`(3)`).
+  on the page (`(3)`: sets done back to back, per round).
 - Durations come with a qualifier that is not a load (`full weight`, `70%`).
-- Blank lines group the lines in pairs. Whether a group is a superset is open
-  question 9.
+- Blank lines group the lines in pairs, and each pair is a superset (Shane,
+  2026-12-15): lines 1–2, 3–4, 5–6 and 7–8. Lines 9 and 10 stand alone.
 - No units anywhere.
 
 ## Expected reading
@@ -48,7 +48,7 @@ Tabatha hangs: 3 min full weight, 5 minutes 70%
 | 4 | Zercher Bulgarian | 3 × 5 at 65 | | |
 | 5 | Cable horizontal pull | 5 at 100, 5 at 120, 5 at 120 | | |
 | 6 | Single Leg RDL | 3 × 10 at 15 | | |
-| 7 | SL Calf Raise Pinch | 3 × 10 at 10 | | what `(3)` means |
+| 7 | SL Calf Raise Pinch | 9 × 10 at 10: three back-to-back sets, three times (Shane, 2026-12-15) | | |
 | 8 | Landline press w Reach | 3 × 5 at 55 | | |
 | 9 | Pull ups | 2 × 5 reps | "till I felt I couldn’t get another set of 5" | |
 | 10 | Tabatha hangs | 3 min, then 5 min | "full weight", "70%" | whether these are two sets of one exercise |

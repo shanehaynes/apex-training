@@ -121,6 +121,8 @@ Delivers: R5, R6, R7, R8, R9, R11
 - [ ] A property test: for any note and any positions, every number in the
       output is a substring of the note at the position claimed.
 - [ ] Each flag rule in R11 has a case that trips it and one that does not.
+- [ ] Superset grouping from blank lines (R31's rule), with a no-blank-line note
+      yielding none; M3 writes the groups and M5 shows them.
 - [ ] Line identity: editing one line leaves the others' identity unchanged;
       renaming a header changes the identity of every line under it; two
       identical lines under one exercise are distinct.
@@ -146,16 +148,19 @@ Delivers: R1, R3, R4, R10, R12, R13, R14, R27, R28, R29, R30
       numbers.
 
 ### M4 — Note screen (iOS)
-Delivers: R2, R19, R20, R21, R22
+Delivers: R2, R19, R20, R21, R22, R32
 - [ ] The note screen: today's note, plan headers with last and year best,
       autosave to GRDB, the write queue carrying it, Finish in the top bar.
 - [ ] Typing with the network off, force-quitting and relaunching shows the same
       text.
+- [ ] The first-open line (R32). The tip files belong to the onboarding board
+      (`docs/onboarding/MASTER.md`); this lane adds its line through that
+      board's lane, not by editing `content.ts` or `tips/index.ts` itself.
 - [ ] Snapshot tests for a planned note, a blank note and a note with the
       keyboard up.
 
 ### M5 — Review and flags (iOS)
-Delivers: R15, R16, R17, R18, R23
+Delivers: R15, R16, R17, R18, R23, R31
 - [ ] The finished session shows structured sets with flagged lines marked, the
       resolve actions, and "Note".
 - [ ] The Coach tab's open-flags list, linking to the line; empty state when
@@ -186,6 +191,8 @@ Shane's, from the design conversation 2026-12-10 to 2026-12-15:
 - Planned workouts open as prefilled notes with last session and best of the
   year.
 - No invented notation.
+- Blank-line groups are supersets, made the standard and explained at the
+  outset (2026-12-15). R31 infers them; R32 is the explanation.
 - Typed names match with wiggle room: spacing and capitals, and reordered or
   partly dropped words, so "Overhead Press Single Arm" and "Single Overhead
   Press" are one exercise (2026-12-15). R7's three steps are this session's
@@ -221,11 +228,15 @@ This session's, where the requirements left room; each is Shane's to overturn:
   record; deleting the workout deletes it.
 
 ## Session log
+- 2026-12-15 · Shane: blank-line pairs are supersets, and `(3)` on line 7 is
+  three back-to-back sets, three times (nine sets). Added R31, R32 and open
+  question 9 (learning shorthand). A wrong superset changes no number, which is
+  why R31 infers without asking.
 - 2026-12-15 · Shane supplied the first real note (`corpus/note-01.md`). Its ten
   names were checked against his 101-entry library: 3 match on the same words, 5
   with R7's tolerant steps, 5 are flagged as new or variant. R6 gained `for 3`
   and per-set weights, R7 its matching steps, R11 the logged-fields rule, R15 the
-  matched-name display. Not verified: what `(3)` means on line 7.
+  matched-name display.
 - 2026-12-15 · Spec written from the design conversation; code checked at
   `5047a99b` for the data shapes, key path, model-run log and voice parser.
   Reviewed by the `reviewer` agent; its findings changed R3, R7, R11, R14, R27

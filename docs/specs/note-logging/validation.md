@@ -40,6 +40,8 @@ so the proof is decided before anyone is tempted to fit it to the result.
 | R28 | Service tests: two concurrent parse requests record one model call and one `coach_runs` row; a save landing mid-parse leaves the parse unstored; a save with an old version is refused. `ApexCoreTests`: a refused save stays in the device as a draft | integration · unit | not proven |
 | R29 | Service test: Finish on a note stamps `finished_at` and duration and writes the completion the analytics read uses; an unfinished note is returned as the open session; a note emptied before Finish leaves no event | integration | not proven |
 | R30 | Service tests: event delete removes the note; tracker cancel keeps `raw_text` and clears the parse; detach re-keys the note with its logs; open-flags read returns nothing for a deleted workout | integration | not proven |
+| R31 | `src/lib/notes` cases: `corpus/note-01.md` yields four supersets of two and two single exercises; a note with no blank lines yields none. Service test: ungroup removes the grouping and leaves every set row unchanged. iOS snapshot of a grouped review | unit · integration · screenshot | not proven |
+| R32 | iOS UI test: the line shows on first open, not on the second; dismissing it persists | e2e | not proven |
 
 ## Beyond the gate
 - **The parse eval (R27)** spends model tokens and is not part of
