@@ -14,6 +14,7 @@ import {
   quickCompletePlan,
 } from '../trackerSession.js';
 import { recordCompletion } from '../services/completions.js';
+import { mergeDefinitions } from '../services/definitions.js';
 import {
   createBlockResource,
   deleteBlockResource,
@@ -748,6 +749,59 @@ const dismissNoteTool: McpToolDef = {
   },
 };
 
+// ─── Library ─────────────────────────────────────────────────────────────────
+
+const mergeExercisesTool: McpToolDef = {
+  name: 'merge_exercises',
+  description:
+    'Fold one library exercise into another when the two are the same movement under two names. The duplicate ' +
+    "is removed; its name and aliases become aliases of the kept exercise, and every logged set and planned " +
+    'workout that used it now belongs to the kept one, so history and records read as one. No logged number ' +
+    'changes. It cannot be undone from here. Refused when the two log different things (weight and reps vs ' +
+    'time). Resolve both names with search_exercises, compare them with get_exercise_history, and confirm ' +
+    'with the user which one to keep before calling it.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      duplicate: { type: 'string', description: 'The library name (or alias) of the exercise to remove.' },
+      keep: { type: 'string', description: 'The library name (or alias) of the exercise that stays.' },
+      today: TODAY_PROPERTY,
+    },
+    required: ['duplicate', 'keep'],
+  },
+  access: 'write',
+  annotations: { ...CLOSED, title: 'Merge library exercises', readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+  async run(supabase, userId, args) {
+    const defs = (await fetchDefinitionRows(supabase, userId)).map(rowToDefinition);
+    const resolve = (key: 'duplicate' | 'keep') => {
+      const name = requireString(args, key);
+      // The entry of that name before any entry that has it as an alias: a merge
+      // that stopped partway has already given the duplicate's name to the kept
+      // entry, and the second run must still find the duplicate.
+      const wanted = name.trim().replace(/\s+/g, ' ').toLowerCase();
+      const def = defs.find(d => d.canonicalName.trim().replace(/\s+/g, ' ').toLowerCase() === wanted)
+        ?? matchDefinitionByName(name, defs);
+      if (!def) throw new ToolInputError(`No library exercise named "${name}" — resolve names with search_exercises.`);
+      return def;
+    };
+    const duplicate = resolve('duplicate');
+    const keep = resolve('keep');
+    const result = await mergeDefinitions(supabase, userId, duplicate.id, keep.id, 'ai');
+    if (!result.ok) {
+      if (result.status >= 500) throw new Error(result.message);
+      throw new ToolInputError(result.message);
+    }
+    const { moved } = result.value;
+    return {
+      ok: true,
+      ...result.value,
+      message:
+        `Merged "${result.value.merged_name}" into "${result.value.kept_name}": ${moved.set_logs} logged sets, ` +
+        `${moved.cardio_logs} cardio rows, ${moved.events} workouts and ${moved.templates} templates now use it.`,
+    };
+  },
+};
+
 export const MCP_WRITE_TOOLS: readonly McpToolDef[] = [
   ...COACH_BACKED_TOOLS,
   completeWorkoutTool,
@@ -755,6 +809,7 @@ export const MCP_WRITE_TOOLS: readonly McpToolDef[] = [
   logWorkoutTool,
   ...blockTools('block'),
   ...blockTools('objective'),
+  mergeExercisesTool,
   updateProfileTool,
   updateCoachMemoryTool,
   dismissNoteTool,
