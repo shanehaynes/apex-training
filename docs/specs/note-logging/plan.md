@@ -186,6 +186,10 @@ Shane's, from the design conversation 2026-12-10 to 2026-12-15:
 - Planned workouts open as prefilled notes with last session and best of the
   year.
 - No invented notation.
+- Typed names match with wiggle room: spacing and capitals, and reordered or
+  partly dropped words, so "Overhead Press Single Arm" and "Single Overhead
+  Press" are one exercise (2026-12-15). R7's three steps are this session's
+  reading of that.
 - iOS navigation: Note, Schedule, Coach, Analytics; profile in the corner.
 - Every calendar entry is a note: past is the log, future is the plan.
 - Coach comments may cost a separate call; an off switch on the profile page.
@@ -217,6 +221,11 @@ This session's, where the requirements left room; each is Shane's to overturn:
   record; deleting the workout deletes it.
 
 ## Session log
+- 2026-12-15 · Shane supplied the first real note (`corpus/note-01.md`). Its ten
+  names were checked against his 101-entry library: 3 match on the same words, 5
+  with R7's tolerant steps, 5 are flagged as new or variant. R6 gained `for 3`
+  and per-set weights, R7 its matching steps, R11 the logged-fields rule, R15 the
+  matched-name display. Not verified: what `(3)` means on line 7.
 - 2026-12-15 · Spec written from the design conversation; code checked at
   `5047a99b` for the data shapes, key path, model-run log and voice parser.
   Reviewed by the `reviewer` agent; its findings changed R3, R7, R11, R14, R27

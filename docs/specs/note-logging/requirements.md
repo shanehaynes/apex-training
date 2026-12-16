@@ -53,14 +53,24 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
   score out of the note's own characters. A parse that points outside the note,
   at overlapping ranges, or at text that is not a number where one is required
   is rejected for that line.
-- **R6** Code expands shorthand the positions describe: `3x12` at one weight
-  becomes three sets; `185x5, 5, 5` becomes three sets at 185.
-- **R7** Which exercise a line belongs to is decided in code: the typed name,
-  or the plan header the line sits under, is matched against the athlete's
-  library by canonical name and alias after normalising case, spacing and
-  plurals. The model may propose a library entry for a name code cannot match;
-  that proposal is only ever a suggestion on a flagged line (R16), never a
-  resolution.
+- **R6** Code expands shorthand the positions describe: `65x5 for 3` and `3x12`
+  at one weight each become that many sets; `185x5, 5, 5` becomes three sets at
+  185; `100/120/120 x 5` becomes one set at each weight; a rep count with no
+  weight (`20 for 3`, `x4`) becomes sets with no weight.
+- **R7** Which exercise a line belongs to is decided in code, by matching the
+  typed name (or the plan header the line sits under) against the athlete's
+  library names and aliases, in this order, stopping at the first that yields
+  exactly one entry:
+  1. the same words: case, spacing, punctuation, plurals and word order ignored,
+     known abbreviations expanded (`SL`, `DB`, `BB`, `w`), filler words dropped;
+  2. the same words allowing one mistyped letter in a word of five or more;
+  3. every typed word contained in one entry's name, or every word of one
+     entry's name contained in the typed name, when the typed name has at least
+     two words ("Single Overhead Press" and "Overhead Press Single Arm").
+  A name that reaches no entry, or more than one at the same step, is flagged.
+  The model may propose an entry for such a name; the proposal is only ever a
+  suggestion on the flagged line (R16), never a resolution. Once the athlete
+  resolves a name it is an alias and matches at step 1 from then on.
 - **R8** Text that is not a set, score or exercise name is kept: as the
   exercise's note when it sits on that exercise's lines, otherwise as the
   session note. No character of the note is discarded without being shown in the
@@ -73,11 +83,13 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
 
 ### Confidence
 - **R11** A line is flagged, by rules in code, when any of these holds: its
-  exercise does not resolve to a library entry; a number on it was assigned to
-  nothing; its positions were rejected (R5); the model marked it ambiguous; or one
-  of its sets would be a new record for that exercise by any measure the PR code
-  computes, which includes every set of an exercise with no history. A record
-  therefore never comes from a note without the athlete's confirmation.
+  exercise does not resolve to one library entry (R7); a number on it was
+  assigned to nothing; its positions were rejected (R5); the model marked it
+  ambiguous; a number was given a role the exercise does not log (a weight on an
+  exercise logged by reps alone); or one of its sets would be a new record for
+  that exercise by any measure the PR code computes, which includes every set of
+  an exercise with no history. A record therefore never comes from a note
+  without the athlete's confirmation.
 - **R12** Unflagged sets are written to the session's logs at Finish with no
   further action from the athlete, and count toward analytics at once.
 - **R13** Flagged sets are written to no log table. They exist only in the
@@ -91,7 +103,8 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
 ### Review
 - **R15** The finished session shows the whole workout as structured sets, with
   every flagged line marked and unflagged lines unmarked. It is not a list of
-  flagged lines only.
+  flagged lines only. Where a name matched by anything but the same words (R7
+  steps 2 and 3), the library name is shown beside what was typed.
 - **R16** A flagged line for an unknown exercise offers the closest library
   entries and "New exercise". Choosing either resolves the line, writes its sets
   to the logs, and saves the typed name as an alias, so the same name resolves
@@ -202,3 +215,11 @@ Each needs Shane before the milestone named.
    unflagged sets being wrong. This is stricter than "save it all
    automatically"; the alternative is to accept that a misread can become a PR.
    (Before M2.)
+9. **Blank lines.** Shane's notes group lines in pairs separated by blank lines
+   (`corpus/note-01.md`). Is a group a superset, to be saved as one, or only
+   spacing? Supersets exist in the data model; this spec does not yet write
+   them. (Before M2.)
+10. **Duplicate library entries.** The library has near-duplicates that split
+    one exercise's history (`corpus/note-01.md`). Tolerant matching makes the
+    split visible: a typed name lands on whichever duplicate matches first.
+    Merging entries is outside this feature; should it come first? (Before M7.)
