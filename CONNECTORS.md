@@ -150,6 +150,7 @@ cites them rather than deriving its own.
 | `edit_session_times` | Correct when a finished, tracked session started and ended (a timer left running); totals and stats read the new duration, a review already written keeps its numbers |
 | `log_meal`, `update_meal`, `delete_meal` | Track meals with macros (the composer's own validation applies) |
 | `create_exercise_definition`, `update_exercise_definition` | Add or edit a library exercise (renames keep history through aliases) |
+| `merge_exercises` | Fold a duplicate library exercise into the one to keep; its history, records and planned uses become the kept exercise's |
 | `create_training_block`, `update_training_block`, `delete_training_block` | Monday-to-Monday blocks with weekly targets |
 | `create_objective`, `update_objective`, `delete_objective` | What the training is for |
 | `leave_note`, `dismiss_note` | Pin or dismiss a note on a day, workout or block |
