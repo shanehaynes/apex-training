@@ -244,9 +244,7 @@ This session's, where the requirements left room; each is Shane's to overturn:
 - iOS only; no web note screen in this feature.
 - No new proactive coach surface: the existing summary and reflection cover
   comments, and R17 covers questions.
-- Position, not the model, orders bare numbers on a loaded exercise (R6), and
-  an unloaded pair waits for the athlete's convention (R11). One sentence from
-  the athlete ("I write reps, then sets") then covers every such line.
+
 - R27's thresholds (98% of unflagged sets exactly right, no swapped pair).
 - A convention is the athlete's own sentence, stored only after they confirm
   the reading it produced on a real line (R33). Apex infers none: a rule Apex
@@ -261,11 +259,12 @@ This session's, where the requirements left room; each is Shane's to overturn:
   record; deleting the workout deletes it.
 
 ## Session log
-- 2026-12-21 · Shane supplied `corpus/note-02.md`. It broke three rules. R6
-  fixed the order of bare numbers by position; this note writes reps × sets
-  where `3x12` is sets × reps, so on a weightless exercise two bare numbers are
-  now flagged until a convention fixes the order (R11), and on a loaded one the
-  order is weight, reps, sets. R7 step 3 now takes "typed words inside an
+- 2026-12-21 · Shane supplied `corpus/note-02.md`. It writes `20 x 3` as reps × sets and
+  `15 x 5` as weight × reps, where `3x12` is sets × reps. A rule ordering bare
+  numbers by position was written and withdrawn the same day on the reviewer's
+  evidence (it contradicted R6's own examples and needed a "logs weight" fact
+  the library does not hold); R6 now states that code assumes no order, and
+  open question 12 holds the decision. R7 step 3 now takes "typed words inside an
   entry" only when the entry is at most one word longer, after it matched
   "Wrist extensor" to a six-word stretch; with it goes
   "Offset ring" → "Offset Ring Pull Ups" in note 01, now a flag. Open question

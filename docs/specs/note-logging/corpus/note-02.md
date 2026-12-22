@@ -50,6 +50,10 @@ Arm reaches with cable 20 x 5
 
 ## Expected reading
 
+The truth once every flag is resolved, not what is saved unflagged. Which
+number is which on lines 1, 3 and 9 to 12 is the open matter (open question 12).
+
+
 | Line | Exercise as typed | Sets | Notes kept | Unconfirmed |
 |---|---|---|---|---|
 | 1 | Pushups | 3 × 20 reps | | |
@@ -78,23 +82,22 @@ and 8 stand alone.
 | Singe leg RDL | Single-Leg RDL | one mistyped letter |
 | Single leg calf raise | "Calf Raises (single leg)" and "Single Legs Calf Raise" | flag: two entries at the same step |
 | Goblet held Bulgarian split squat | Bulgarian Split Squats | entry's words all typed; a loaded variant folded into the plain entry |
-| Wrist extensor | Wrist Extensor Stretch — Palm-Up Prayer | **wrong**: typed words all in the entry's name; he means a loaded wrist exercise, not a stretch |
+| Wrist extensor | none; nearest Wrist Extensor Stretch — Palm-Up Prayer | flag (R7 as first written matched it to the stretch; he means a loaded wrist exercise) |
 | Sing Arm Seated Cable Pulldown | none; nearest Lat Pulldown | flag |
 | Horizontal single arm cable row | none; nearest Standing One Arm Cabel Rows | flag |
 | Seated incline single arm dumbbell press with reach | none; nearest One Arm Incline Dumbell Press w Extension | flag |
 | Tabatha hang | none; nearest Deadhang | flag |
 | Arm reaches with cable | none | flag, new exercise |
 
-Six of twelve resolve, five correctly. Six are flagged.
+Five of twelve resolve. Seven are flagged.
 
 What the names say about R7 as first written:
 
 - Step 3 in the direction "every typed word is in the entry's name" matched a
   two-word name to a six-word stretch. It now holds only when the entry is at
-  most one word longer than what was typed (R7). R11's rule for a weight on an
-  exercise that logs none would have flagged this line as well.
-- Step 3 in the other direction folds "Goblet held" and, in note 01, would have
-  folded any "… Bulgarian split squat" into the plain entry. The review shows
+  most one word longer than what was typed (R7).
+- Step 3 in the other direction folds "Goblet held Bulgarian split squat" into
+  the plain entry. The review shows
   the library name beside the typed one (R15), and a would-be record is held
   (R11); whether a variant should share the plain exercise's history is open
   question 11.
