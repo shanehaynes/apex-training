@@ -244,6 +244,9 @@ This session's, where the requirements left room; each is Shane's to overturn:
 - iOS only; no web note screen in this feature.
 - No new proactive coach surface: the existing summary and reflection cover
   comments, and R17 covers questions.
+- Position, not the model, orders bare numbers on a loaded exercise (R6), and
+  an unloaded pair waits for the athlete's convention (R11). One sentence from
+  the athlete ("I write reps, then sets") then covers every such line.
 - R27's thresholds (98% of unflagged sets exactly right, no swapped pair).
 - A convention is the athlete's own sentence, stored only after they confirm
   the reading it produced on a real line (R33). Apex infers none: a rule Apex
@@ -258,6 +261,16 @@ This session's, where the requirements left room; each is Shane's to overturn:
   record; deleting the workout deletes it.
 
 ## Session log
+- 2026-12-21 · Shane supplied `corpus/note-02.md`. It broke three rules. R6
+  fixed the order of bare numbers by position; this note writes reps × sets
+  where `3x12` is sets × reps, so on a weightless exercise two bare numbers are
+  now flagged until a convention fixes the order (R11), and on a loaded one the
+  order is weight, reps, sets. R7 step 3 now takes "typed words inside an
+  entry" only when the entry is at most one word longer, after it matched
+  "Wrist extensor" to a six-word stretch; with it goes
+  "Offset ring" → "Offset Ring Pull Ups" in note 01, now a flag. Open question
+  11 (variants) added. The set-count word changed between the two notes (`for
+  3`, then `x 3`), which is the case for a model parser over a grammar.
 - 2026-12-16 · Shane: include learning shorthand. Open question 9 became R33
   (capture on a flagged line, confirmed before it is stored), R34 (given to
   every parse; roles only; named in the review) and R35 (list, edit, delete,

@@ -53,10 +53,14 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
   score out of the note's own characters. A parse that points outside the note,
   at overlapping ranges, or at text that is not a number where one is required
   is rejected for that line.
-- **R6** Code expands shorthand the positions describe: `65x5 for 3` and `3x12`
-  at one weight each become that many sets; `185x5, 5, 5` becomes three sets at
-  185; `100/120/120 x 5` becomes one set at each weight; a rep count with no
-  weight (`20 for 3`, `x4`) becomes sets with no weight.
+- **R6** Code expands shorthand the positions describe: `65x5 for 3` and
+  `50 x 5 x 3` become three sets of 5 at that weight; `185x5, 5, 5` becomes
+  three sets at 185; `100/120/120 x 5` becomes one set at each weight; a rep
+  count with no weight (`20 for 3`, `x4`) becomes sets with no weight; `2:30`
+  and `3 min` are durations. The order of bare numbers is not left to the
+  model. On an exercise that logs weight, the first is the weight, the second
+  the reps, a third the set count. On an exercise that logs no weight, two bare
+  numbers (`20 x 3`, `3x12`) have no order code can know: see R11.
 - **R7** Which exercise a line belongs to is decided in code, by matching the
   typed name (or the plan header the line sits under) against the athlete's
   library names and aliases, in this order, stopping at the first that yields
@@ -64,9 +68,13 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
   1. the same words: case, spacing, punctuation, plurals and word order ignored,
      known abbreviations expanded (`SL`, `DB`, `BB`, `w`), filler words dropped;
   2. the same words allowing one mistyped letter in a word of five or more;
-  3. every typed word contained in one entry's name, or every word of one
-     entry's name contained in the typed name, when the typed name has at least
-     two words ("Single Overhead Press" and "Overhead Press Single Arm").
+  3. every word of one entry's name contained in the typed name, when the
+     entry's name has at least two words ("Goblet held Bulgarian split squat"
+     typed, "Bulgarian Split Squats" in the library); or every typed word
+     contained in an entry's name that is at most one word longer ("Single
+     Overhead Press" typed, "Overhead Press Single Arm" in the library). A
+     short typed name inside a much longer entry name is not a match: in
+     `corpus/note-02.md` that resolved "Wrist extensor" to a stretch.
   A name that reaches no entry, or more than one at the same step, is flagged.
   The model may propose an entry for such a name; the proposal is only ever a
   suggestion on the flagged line (R16), never a resolution. Once the athlete
@@ -86,7 +94,9 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
   exercise does not resolve to one library entry (R7); a number on it was
   assigned to nothing; its positions were rejected (R5); the model marked it
   ambiguous; a number was given a role the exercise does not log (a weight on an
-  exercise logged by reps alone); or one of its sets would be a new record for
+  exercise logged by reps alone); it has two bare numbers on an exercise that logs
+  no weight, and no convention of the athlete's (R34) fixes their order; or one
+  of its sets would be a new record for
   that exercise by any measure the PR code computes, which includes every set of
   an exercise with no history. A record therefore never comes from a note
   without the athlete's confirmation.
@@ -259,4 +269,11 @@ Each needs Shane before the milestone named.
 10. **Duplicate library entries.** The library has near-duplicates that split
     one exercise's history (`corpus/note-01.md`). Tolerant matching makes the
     split visible: a typed name lands on whichever duplicate matches first.
-    Merging entries is outside this feature; should it come first? (Before M7.)
+    Merging entries is outside this feature; should it come first? In
+    `corpus/note-02.md` "Single leg calf raise", typed exactly, is flagged
+    because two entries carry those words. (Before M7.)
+11. **Variants.** R7 step 3 reads "Goblet held Bulgarian split squat" as the
+    library's "Bulgarian Split Squats" and shows both names (R15). A goblet, a
+    Zercher and a plain split squat then share one history and one set of
+    records. Is that right, or should a typed name with extra words be flagged
+    as a possible new exercise? (Before M2.)
