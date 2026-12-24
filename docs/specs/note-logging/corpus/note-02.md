@@ -1,9 +1,7 @@
 # Corpus note 02
 
 Shane's gym note, supplied 2026-12-21, unedited. The second case for the parse
-eval (R27). The expected reading below is this session's and is unconfirmed
-where marked; Shane's labels replace it before it becomes an eval fixture in
-`evals/`.
+eval (R27). The expected reading below carries Shane's labels of 2026-12-24.
 
 ## The note
 
@@ -50,24 +48,25 @@ Arm reaches with cable 20 x 5
 
 ## Expected reading
 
-The truth once every flag is resolved, not what is saved unflagged. Which
-number is which on lines 1, 3 and 9 to 12 is the open matter (open question 12).
+The truth once every flag is resolved, not what is saved unflagged. Lines 9 to
+12 state no set count: Shane did more than one set and forgot to write it (open
+question 11). The fixture's truth for them is what the note says, one set.
 
 
 | Line | Exercise as typed | Sets | Notes kept | Unconfirmed |
 |---|---|---|---|---|
 | 1 | Pushups | 3 × 20 reps | | |
-| 2 | Single leg calf raise | 9 × 15 reps: three back to back, three times | | reps or weight for the 15; nine sets or three |
+| 2 | Single leg calf raise | 9 × 15 reps: three back to back, three times | | confirmed |
 | 3 | Pullups | 2 × 6 reps | "extra controlled on descent" | |
 | 4 | Sing Arm Seated Cable Pulldown | 5 at 100, 5 at 130, 5 at 130 | | |
 | 5 | Goblet held Bulgarian split squat | 3 × 5 at 50 | | |
 | 6 | Horizontal single arm cable row | 2 × 5 at 100 | | |
 | 7 | Seated incline single arm dumbbell press with reach | 3 × 5 at 35 | | |
-| 8 | Tabatha hang | 2:30, then 5:30 | "full body weight", "70%" | whether these are two sets of one exercise |
-| 9 | Singe leg RDL | 1 × 5 at 15 | | one set of 5 at 15, or 5 sets of 15 |
-| 10 | Wrist twist | 1 × 5 at 15 | | same; the library default is 15 reps at 15 lbs |
-| 11 | Wrist extensor | 1 × 5 at 15 | | same |
-| 12 | Arm reaches with cable | 1 × 5 at 20 | | same |
+| 8 | Tabatha hang | two sets: 2:30, then 5:30 (eight minutes in all; he dropped to 70% when full weight gave out) | "full body weight", "70%" | confirmed |
+| 9 | Singe leg RDL | 5 at 15, sets not stated | | confirmed |
+| 10 | Wrist twist | 5 at 15, sets not stated | | confirmed |
+| 11 | Wrist extensor | 5 at 15, sets not stated | | confirmed |
+| 12 | Arm reaches with cable | 5 at 20, sets not stated | | confirmed |
 
 Supersets (R31): lines 1–2, 4–5, 6–7, and 9–12 as one group of four. Lines 3
 and 8 stand alone.
@@ -81,7 +80,7 @@ and 8 stand alone.
 | Wrist twist | Wrist Twist | same words |
 | Singe leg RDL | Single-Leg RDL | one mistyped letter |
 | Single leg calf raise | "Calf Raises (single leg)" and "Single Legs Calf Raise" | flag: two entries at the same step |
-| Goblet held Bulgarian split squat | Bulgarian Split Squats | entry's words all typed; a loaded variant folded into the plain entry |
+| Goblet held Bulgarian split squat | none; suggestion Bulgarian Split Squats | flag, new exercise: a variant is its own exercise (Shane, 2026-12-24) |
 | Wrist extensor | none; nearest Wrist Extensor Stretch — Palm-Up Prayer | flag (R7 as first written matched it to the stretch; he means a loaded wrist exercise) |
 | Sing Arm Seated Cable Pulldown | none; nearest Lat Pulldown | flag |
 | Horizontal single arm cable row | none; nearest Standing One Arm Cabel Rows | flag |
@@ -89,18 +88,16 @@ and 8 stand alone.
 | Tabatha hang | none; nearest Deadhang | flag |
 | Arm reaches with cable | none | flag, new exercise |
 
-Five of twelve resolve. Seven are flagged.
+Four of twelve resolve. Eight are flagged.
 
 What the names say about R7 as first written:
 
 - Step 3 in the direction "every typed word is in the entry's name" matched a
   two-word name to a six-word stretch. It now holds only when the entry is at
   most one word longer than what was typed (R7).
-- Step 3 in the other direction folds "Goblet held Bulgarian split squat" into
-  the plain entry. The review shows
-  the library name beside the typed one (R15), and a would-be record is held
-  (R11); whether a variant should share the plain exercise's history is open
-  question 11.
+- Step 3 in the other direction folded "Goblet held Bulgarian split squat" into
+  the plain entry. Shane ruled a variant is its own exercise; that direction is
+  removed (R7).
 - The duplicate calf-raise entries now cost a flag on a name typed exactly
   right (open question 10).
 - "one arm" and "single arm", and the library's own "Cabel" and "Dumbell",

@@ -213,6 +213,8 @@ Shane's, from the design conversation 2026-12-10 to 2026-12-15:
 - No invented notation.
 - Blank-line groups are supersets, made the standard and explained at the
   outset (2026-12-15). R31 infers them; R32 is the explanation.
+- A variant is a different exercise (2026-12-24): a typed name that adds words
+  to a library name never resolves to it (R7).
 - Typed names match with wiggle room: spacing and capitals, and reordered or
   partly dropped words, so "Overhead Press Single Arm" and "Single Overhead
   Press" are one exercise (2026-12-15). R7's three steps are this session's
@@ -259,6 +261,14 @@ This session's, where the requirements left room; each is Shane's to overturn:
   record; deleting the workout deletes it.
 
 ## Session log
+- 2026-12-24 · Shane labelled `corpus/note-02.md`: the calf raise is nine sets
+  of 15 reps; the last four lines are 5 reps at the weight typed, with the set
+  count forgotten; the hang is two sets, 2:30 at full weight then 5:30 at 70%.
+  He ruled that a variant is its own exercise, so R7 step 3 lost its "entry's
+  words inside the typed name" direction and open question 11 (variants) is
+  closed. It is replaced by the question his forgotten set counts raise: what
+  Apex does about information a free-form note never asks for.
+
 - 2026-12-21 · Shane supplied `corpus/note-02.md`. It writes `20 x 3` as reps × sets and
   `15 x 5` as weight × reps, where `3x12` is sets × reps. A rule ordering bare
   numbers by position was written and withdrawn the same day on the reviewer's

@@ -71,15 +71,18 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
      known abbreviations expanded (`SL`, `DB`, `BB`, `w`), filler words dropped;
   2. the same words allowing one letter wrong, missing or extra in a typed word
      of five or more ("Landline", "Singe");
-  3. when the typed name has at least two words: every word of one entry's
-     name contained in the typed name, the entry's name also having at least
-     two ("Goblet held Bulgarian split squat" typed, "Bulgarian Split Squats"
-     in the library); or every typed word contained in an entry's name that is
-     at most one word longer ("Single Overhead Press" typed, "Overhead Press
-     Single Arm" in the library). A short typed name inside a much longer entry
-     name is not a match: in `corpus/note-02.md` that resolved "Wrist extensor"
-     to a stretch. Words here are counted as written, split on spaces and
-     hyphens, so "Offset Ring Pull Ups" is four.
+  3. when the typed name has at least two words: every typed word contained
+     in an entry's name that is at most one word longer ("Single Overhead
+     Press" typed, "Overhead Press Single Arm" in the library). A short typed
+     name inside a much longer entry name is not a match: in
+     `corpus/note-02.md` that resolved "Wrist extensor" to a stretch. Words here
+     are counted as written, split on spaces and hyphens, so "Offset Ring Pull
+     Ups" is four.
+  A typed name that adds words to an entry's name never resolves to it. "Goblet
+  held Bulgarian split squat" and "Zercher Bulgarian split squat" are their own
+  exercises, each with its own history and records, not the library's
+  "Bulgarian Split Squats" (Shane, 2026-12-24). Such a line is flagged, with
+  "New exercise" offered first and the plain entry as a suggestion (R16).
   A name that reaches no entry, or more than one at the same step, is flagged.
   The model may propose an entry for such a name; the proposal is only ever a
   suggestion on the flagged line (R16), never a resolution. Once the athlete
@@ -275,11 +278,16 @@ Each needs Shane before the milestone named.
     Merging entries is outside this feature; should it come first? In
     `corpus/note-02.md` "Single leg calf raise", typed exactly, is flagged
     because two entries carry those words. (Before M7.)
-11. **Variants.** R7 step 3 reads "Goblet held Bulgarian split squat" as the
-    library's "Bulgarian Split Squats" and shows both names (R15). A goblet-held
-    and a plain split squat then share one history and one set of records, as
-    would any name that adds words to an entry's. Is that right, or should a typed name with extra words be flagged
-    as a possible new exercise? (Before M2.)
+11. **What the athlete left out.** A note asks for nothing, so nothing prompts
+    for what is missing (Shane, 2026-12-24). The last four lines of
+    `corpus/note-02.md` give a weight and reps and no set count; he did more
+    than one set and forgot to write it. As specified, each is saved as one set,
+    unflagged, and the log is short without anyone knowing. Recommended: a line
+    with reps and no set count is flagged "How many sets?" when any other line
+    of the same note states one, answered in one tap; a note that never states
+    a set count is read as written. For a planned workout the prefilled header
+    (R20) already shows last session's sets, which is the only prompt the
+    design allows while typing. Not yet a requirement. (Before M2.)
 12. **Which number is which.** `corpus/note-02.md` writes `20 x 3` (reps, sets)
     and `15 x 5` (weight, reps) in one note. R6 leaves the roles to the model,
     R11 holds any would-be record, and R27 allows 2% of unflagged sets to be
@@ -288,6 +296,6 @@ Each needs Shane before the milestone named.
     it contradicted `3x12` and `185x5, 5, 5`, and the library has no reliable
     "logs weight" fact (`log_fields` is empty on older entries). Options: give
     the model each resolved exercise's last sets and flag a reading far from
-    them; or flag every two-number line until a convention covers it. Decide
-    after more notes and Shane's labels for note 02's last four lines. (Before
-    M2.)
+    them; or flag every two-number line until a convention covers it. Shane's
+    labels (2026-12-24) confirm both orders occur in one note. Decide after
+    more notes. (Before M2.)

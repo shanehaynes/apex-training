@@ -51,7 +51,7 @@ Tabatha hangs: 3 min full weight, 5 minutes 70%
 | 7 | SL Calf Raise Pinch | 9 × 10 at 10: three back-to-back sets, three times (Shane, 2026-12-15) | | |
 | 8 | Landline press w Reach | 3 × 5 at 55 | | |
 | 9 | Pull ups | 2 × 5 reps | "till I felt I couldn’t get another set of 5" | |
-| 10 | Tabatha hangs | 3 min, then 5 min | "full weight", "70%" | whether these are two sets of one exercise |
+| 10 | Tabatha hangs | 3 min, then 5 min | "full weight", "70%" | two sets of one exercise, as Shane read the same line in note 02 (2026-12-24) |
 
 ## Names against the library on 2026-12-15 (101 entries)
 
