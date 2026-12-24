@@ -211,6 +211,20 @@ round").
   most 200 characters each. They are in the account export and removed with the
   account.
 
+### What the athlete left out
+A note asks for nothing, so nothing prompts for what is missing; Apex can only
+ask afterwards.
+- **R36** An exercise with exactly one set of reps in the note, and no set
+  count, is marked "How many sets?" when any other exercise in the same note
+  states a set count (Shane, 2026-12-24). The one set typed is saved as R12
+  saves any unflagged set, since at least that much happened; the mark is a
+  question, not a hold, and R13 does not apply to it. One tap answers it and
+  writes the further sets. It is not asked of a duration or a score, of an
+  exercise written as several sets (`185x5, 5, 5`, a weight per set, more than
+  one line), or in a note that states no set count anywhere. The open-flags
+  list (R17) carries it. A convention (R34) such as "no count means one set"
+  ends it for that athlete.
+
 ## Out of scope
 - A note screen on the web. The API serves any client; the web UI is a later
   feature.
@@ -278,17 +292,7 @@ Each needs Shane before the milestone named.
     Merging entries is outside this feature; should it come first? In
     `corpus/note-02.md` "Single leg calf raise", typed exactly, is flagged
     because two entries carry those words. (Before M7.)
-11. **What the athlete left out.** A note asks for nothing, so nothing prompts
-    for what is missing (Shane, 2026-12-24). The last four lines of
-    `corpus/note-02.md` give a weight and reps and no set count; he did more
-    than one set and forgot to write it. As specified, each is saved as one set,
-    unflagged, and the log is short without anyone knowing. Recommended: a line
-    with reps and no set count is flagged "How many sets?" when any other line
-    of the same note states one, answered in one tap; a note that never states
-    a set count is read as written. For a planned workout the prefilled header
-    (R20) already shows last session's sets, which is the only prompt the
-    design allows while typing. Not yet a requirement. (Before M2.)
-12. **Which number is which.** `corpus/note-02.md` writes `20 x 3` (reps, sets)
+11. **Which number is which.** `corpus/note-02.md` writes `20 x 3` (reps, sets)
     and `15 x 5` (weight, reps) in one note. R6 leaves the roles to the model,
     R11 holds any would-be record, and R27 allows 2% of unflagged sets to be
     wrong; a swapped pair that is no record would be saved. A rule in code was

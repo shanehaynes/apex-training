@@ -49,8 +49,7 @@ Arm reaches with cable 20 x 5
 ## Expected reading
 
 The truth once every flag is resolved, not what is saved unflagged. Lines 9 to
-12 state no set count: Shane did more than one set and forgot to write it (open
-question 11). The fixture's truth for them is what the note says, one set.
+12 state no set count: Shane did more than one set and forgot to write it (R36). The fixture's truth for them is what the note says, one set.
 
 
 | Line | Exercise as typed | Sets | Notes kept | Unconfirmed |

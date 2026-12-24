@@ -126,7 +126,8 @@ Delivers: none (the table R1 and R28 stand on)
       `node scripts/prod-schema-check.mjs` exits 0 after.
 
 ### M2 — Grounding library
-Delivers: R5, R6, R7, R8, R9, R11
+Delivers: R5, R6, R7, R8, R9, R11, R36
+
 - [ ] `src/lib/notes/` turns (note, positions, library, history) into session
       writes and flags, with no I/O and no model.
 - [ ] A property test: for any note and any positions, every number in the
@@ -136,6 +137,8 @@ Delivers: R5, R6, R7, R8, R9, R11
       yielding none; M3 writes the groups and M5 shows them.
 - [ ] Two set counts on one line multiply (R34's arithmetic); M3 supplies the
       conventions that make the model assign the second one.
+- [ ] The "How many sets?" mark (R36): its trigger and each exemption; M3 saves
+      the typed set and writes the answer through resolve, M5 shows the tap.
 - [ ] Line identity: editing one line leaves the others' identity unchanged;
       renaming a header changes the identity of every line under it; two
       identical lines under one exercise are distinct.
@@ -261,20 +264,29 @@ This session's, where the requirements left room; each is Shane's to overturn:
   record; deleting the workout deletes it.
 
 ## Session log
+- 2026-12-24 · Shane: a missing set count should be flagged. R36. Where it
+  could bite, and how R36 is shaped against each: a note nobody reviews would
+  lose the set if the mark held it, so the typed set is saved and the mark only
+  asks; ramping sets and per-set lists would be marked on every line, so an
+  exercise written as several sets is exempt; a hang or a run has no set count
+  to forget; an athlete who never writes counts is not asked; one who always
+  means a single set can say so once (R34). What remains is one tap on a true
+  single among counted lines.
+
 - 2026-12-24 · Shane labelled `corpus/note-02.md`: the calf raise is nine sets
   of 15 reps; the last four lines are 5 reps at the weight typed, with the set
   count forgotten; the hang is two sets, 2:30 at full weight then 5:30 at 70%.
   He ruled that a variant is its own exercise, so R7 step 3 lost its "entry's
   words inside the typed name" direction and open question 11 (variants) is
-  closed. It is replaced by the question his forgotten set counts raise: what
-  Apex does about information a free-form note never asks for.
+  closed. His forgotten set counts raised what Apex does about information a free-form
+  note never asks for; see the entry above.
 
 - 2026-12-21 · Shane supplied `corpus/note-02.md`. It writes `20 x 3` as reps × sets and
   `15 x 5` as weight × reps, where `3x12` is sets × reps. A rule ordering bare
   numbers by position was written and withdrawn the same day on the reviewer's
   evidence (it contradicted R6's own examples and needed a "logs weight" fact
   the library does not hold); R6 now states that code assumes no order, and
-  open question 12 holds the decision. R7 step 3 now takes "typed words inside an
+  open question 11 holds the decision. R7 step 3 now takes "typed words inside an
   entry" only when the entry is at most one word longer, after it matched
   "Wrist extensor" to a six-word stretch; with it goes
   "Offset ring" → "Offset Ring Pull Ups" in note 01, now a flag. Open question
