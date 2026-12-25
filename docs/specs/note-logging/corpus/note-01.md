@@ -51,7 +51,7 @@ Tabatha hangs: 3 min full weight, 5 minutes 70%
 | 7 | SL Calf Raise Pinch | 9 × 10 at 10: three back-to-back sets, three times (Shane, 2026-12-15) | | |
 | 8 | Landline press w Reach | 3 × 5 at 55 | | |
 | 9 | Pull ups | 2 × 5 reps | "till I felt I couldn’t get another set of 5" | |
-| 10 | Tabatha hangs | 3 min, then 5 min | "full weight", "70%" | whether these are two sets of one exercise |
+| 10 | Tabatha hangs | 3 min, then 5 min | "full weight", "70%" | two sets of one exercise, as Shane read the same line in note 02 (2026-12-24) |
 
 ## Names against the library on 2026-12-15 (101 entries)
 
@@ -60,7 +60,7 @@ Tabatha hangs: 3 min full weight, 5 minutes 70%
 | Push ups | Push-Ups | same words |
 | Pull ups | Pull-Ups | same words |
 | Single Leg RDL | Single-Leg RDL | same words |
-| Offset ring | Offset Ring Pull Ups | only entry containing both words |
+| Offset ring | none; nearest Offset Ring Pull Ups | flag (matched before 2026-12-21, when R7 limited typed-words-inside-entry to entries one word longer) |
 | Landline press w Reach | Landmine Press + Reach | one-letter typo, filler word |
 | Zercher Bulgarian | none; nearest Bulgarian Split Squats | flag |
 | Cable horizontal pull | none; nearest Seated Cable Row | flag |
@@ -69,8 +69,7 @@ Tabatha hangs: 3 min full weight, 5 minutes 70%
 | Tabatha hangs | none; nearest Deadhang | flag |
 
 Matching on the same words alone resolves 3 of 10. The tolerant rules in R7
-resolve 5 of 10. The other five are new exercises or variants and are flagged
-either way.
+resolve 4 of 10. The other six are flagged.
 
 The library holds near-duplicates that split one exercise's history:
 "Single-Leg RDL" (last logged 2026-09-11) and "Single Leg Romanian Deadlift"

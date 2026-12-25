@@ -53,20 +53,36 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
   score out of the note's own characters. A parse that points outside the note,
   at overlapping ranges, or at text that is not a number where one is required
   is rejected for that line.
-- **R6** Code expands shorthand the positions describe: `65x5 for 3` and `3x12`
-  at one weight each become that many sets; `185x5, 5, 5` becomes three sets at
-  185; `100/120/120 x 5` becomes one set at each weight; a rep count with no
-  weight (`20 for 3`, `x4`) becomes sets with no weight.
+- **R6** Code expands shorthand the positions describe: `65x5 for 3` and
+  `50 x 5 x 3` become three sets of 5 at that weight; `185x5, 5, 5` becomes
+  three sets at 185; `100/120/120 x 5` becomes one set at each weight; a rep
+  count with no weight (`20 for 3`, `x4`) becomes sets with no weight; `2:30`
+  and `3 min` are durations. Code assumes no order for numbers that carry no
+  unit: `20 x 3` is reps then sets in `corpus/note-02.md`, `15 x 5` weight then
+  reps, and `3x12` sets then reps elsewhere. The model assigns each number its
+  role and is told to mark the line ambiguous (R11) when neither the line nor a
+  convention of the athlete's (R34) settles it.
 - **R7** Which exercise a line belongs to is decided in code, by matching the
   typed name (or the plan header the line sits under) against the athlete's
-  library names and aliases, in this order, stopping at the first that yields
-  exactly one entry:
+  library names and aliases, in this order, stopping at the first step that yields
+  any entry. One entry resolves the line; more than one at that step flags it,
+  and later steps are not tried:
   1. the same words: case, spacing, punctuation, plurals and word order ignored,
      known abbreviations expanded (`SL`, `DB`, `BB`, `w`), filler words dropped;
-  2. the same words allowing one mistyped letter in a word of five or more;
-  3. every typed word contained in one entry's name, or every word of one
-     entry's name contained in the typed name, when the typed name has at least
-     two words ("Single Overhead Press" and "Overhead Press Single Arm").
+  2. the same words allowing one letter wrong, missing or extra in a typed word
+     of five or more ("Landline", "Singe");
+  3. when the typed name has at least two words: every typed word contained
+     in an entry's name that is at most one word longer ("Single Overhead
+     Press" typed, "Overhead Press Single Arm" in the library). A short typed
+     name inside a much longer entry name is not a match: in
+     `corpus/note-02.md` that resolved "Wrist extensor" to a stretch. Words here
+     are counted as written, split on spaces and hyphens, so "Offset Ring Pull
+     Ups" is four.
+  A typed name that adds words to an entry's name never resolves to it. "Goblet
+  held Bulgarian split squat" and "Zercher Bulgarian split squat" are their own
+  exercises, each with its own history and records, not the library's
+  "Bulgarian Split Squats" (Shane, 2026-12-24). Such a line is flagged, with
+  "New exercise" offered first and the plain entry as a suggestion (R16).
   A name that reaches no entry, or more than one at the same step, is flagged.
   The model may propose an entry for such a name; the proposal is only ever a
   suggestion on the flagged line (R16), never a resolution. Once the athlete
@@ -195,6 +211,20 @@ round").
   most 200 characters each. They are in the account export and removed with the
   account.
 
+### What the athlete left out
+A note asks for nothing, so nothing prompts for what is missing; Apex can only
+ask afterwards.
+- **R36** An exercise with exactly one set of reps in the note, and no set
+  count, is marked "How many sets?" when any other exercise in the same note
+  states a set count (Shane, 2026-12-24). The one set typed is saved as R12
+  saves any unflagged set, since at least that much happened; the mark is a
+  question, not a hold, and R13 does not apply to it. One tap answers it and
+  writes the further sets. It is not asked of a duration or a score, of an
+  exercise written as several sets (`185x5, 5, 5`, a weight per set, more than
+  one line), or in a note that states no set count anywhere. The open-flags
+  list (R17) carries it. A convention (R34) such as "no count means one set"
+  ends it for that athlete.
+
 ## Out of scope
 - A note screen on the web. The API serves any client; the web UI is a later
   feature.
@@ -259,4 +289,17 @@ Each needs Shane before the milestone named.
 10. **Duplicate library entries.** The library has near-duplicates that split
     one exercise's history (`corpus/note-01.md`). Tolerant matching makes the
     split visible: a typed name lands on whichever duplicate matches first.
-    Merging entries is outside this feature; should it come first? (Before M7.)
+    Merging entries is outside this feature; should it come first? In
+    `corpus/note-02.md` "Single leg calf raise", typed exactly, is flagged
+    because two entries carry those words. (Before M7.)
+11. **Which number is which.** `corpus/note-02.md` writes `20 x 3` (reps, sets)
+    and `15 x 5` (weight, reps) in one note. R6 leaves the roles to the model,
+    R11 holds any would-be record, and R27 allows 2% of unflagged sets to be
+    wrong; a swapped pair that is no record would be saved. A rule in code was
+    tried on 2026-12-21 (order by position on a loaded exercise) and withdrawn:
+    it contradicted `3x12` and `185x5, 5, 5`, and the library has no reliable
+    "logs weight" fact (`log_fields` is empty on older entries). Options: give
+    the model each resolved exercise's last sets and flag a reading far from
+    them; or flag every two-number line until a convention covers it. Shane's
+    labels (2026-12-24) confirm both orders occur in one note. Decide after
+    more notes. (Before M2.)
