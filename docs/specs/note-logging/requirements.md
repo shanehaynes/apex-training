@@ -225,13 +225,56 @@ ask afterwards.
   list (R17) carries it. A convention (R34) such as "no count means one set"
   ends it for that athlete.
 
+### Saved blocks
+A block is a named group of lines the athlete saved from one of their own
+notes: a warm-up, a finisher, a circuit they repeat. A heading is a line with
+no number that opens a blank-line group, resolves to no library entry at any
+step of R7, and has at least two lines under it in that group, each naming its
+own exercise.
+- **R37** Code decides which lines are headings, from the rule above and
+  nothing else. A heading is not an exercise: it is never flagged as an unknown
+  one (R11), it logs nothing, and the review shows it as its group's title. The
+  group under it is a superset as R31 makes any group.
+- **R38** In the review, a headed group whose heading is not yet a block's name
+  offers "Save as <heading>". One tap stores the heading as the name and the
+  lines under it, exactly as typed, as the block. Apex saves no block on its
+  own. The offer is not made when the name is, by R7 step 1, a library entry's
+  name or alias. Names are compared as R7 step 1 compares them, so an athlete
+  cannot hold two blocks with one name. An athlete holds at most 50 blocks, each
+  of at most 20 lines and 1,000 characters, with a name of at most 60.
+- **R39** On the note screen, when the line being typed is at least three
+  characters, is the whole line, and is the start of a block's name (case and
+  spacing ignored), a chip above the keyboard names that block and its line
+  count; at most three chips show, most recently used first. Tapping a chip
+  replaces the line with the heading and the block's lines, set off by a blank
+  line above and below where one is missing. One undo restores the line as
+  typed. Return is always a new line and never fills. The match is made on the
+  device, with no network and no model call. Filled lines are ordinary note
+  text from then on: the athlete edits them, and nothing links them back to the
+  block.
+- **R40** A line that is a block's name (R7 step 1) and stands as its own
+  group, with nothing under it, is flagged "Fill <name>?" at Finish. The tap
+  puts the block's lines into the note under that line, as R39's chip would
+  have, and parses again. Until that tap nothing from the block is written to
+  the note or to any log: a block is never expanded without the athlete. The
+  open-flags list (R17) carries it.
+- **R41** A block changes only when the athlete changes it. When a finished
+  note has a headed group whose heading is a block's name and whose lines differ
+  from the block's, the review offers "Update <name>"; one tap replaces the
+  block's lines with that group's. Declining leaves the block as it was. No
+  note already saved changes when a block does.
+- **R42** The profile page lists the athlete's blocks. Each can be renamed,
+  edited as text, or deleted; none of these changes any note or any saved set.
+  Blocks are in the account export and removed with the account.
+
 ## Out of scope
 - A note screen on the web. The API serves any client; the web UI is a later
   feature.
 - Apex paying for parsing. It stays on the athlete's key (Shane, 2026-12-14);
   the managed tier is the `TECHSTACK.md` exit.
 - Structuring a note while the athlete types, and any deterministic parser as a
-  first pass. One model pass at Finish (Shane, 2026-12-13).
+  first pass. One model pass at Finish (Shane, 2026-12-13). R39's chip inserts
+  text the athlete saved; it structures nothing.
 - Reusing the W17 voice grammar. It is Swift in `ApexCore`; parsing is
   server-side TypeScript.
 - Finishing automatically on idle or on leaving the app.
@@ -243,6 +286,10 @@ ask afterwards.
 - A notation for delineating workouts.
 - Conventions Apex proposes or infers, and conventions shared between athletes.
   Each athlete's are their own words (R33).
+- A block of more than one blank-line group, a block inside a block, a block
+  with blanks to fill in, blocks Apex proposes, and blocks shared between
+  athletes. A whole planned workout is already a prefilled note (R20).
+- A chip that completes exercise names. R39's chip offers blocks only.
 
 ## Open questions
 Each needs Shane before the milestone named.
@@ -303,3 +350,17 @@ Each needs Shane before the milestone named.
     them; or flag every two-number line until a convention covers it. Shane's
     labels (2026-12-24) confirm both orders occur in one note. Decide after
     more notes. (Before M2.)
+12. **Does a block follow its last use?** R41 changes a block only on a tap, so
+    a day the athlete cut the warm-up short does not shrink it for good. The
+    alternative is that a block always fills with the lines last finished under
+    its heading, with no "Update" at all: one tap fewer when a block's weights
+    climb week to week, and one short day rewrites it. Recommended: the tap.
+    (Before M5.)
+13. **Is a heading safe to infer?** R37 reads an unknown, numberless first line
+    over two or more exercise lines as a heading. An exercise the library does
+    not know, typed with no numbers at the top of a superset, is then shown as
+    that group's title and not flagged as a new exercise. It logs nothing either
+    way, since it has no numbers. The alternative is a mark on the heading (the
+    quotes first suggested), which is notation. Recommended: infer; count
+    misreads in the corpus and at M7. Neither note in `corpus/` has a heading
+    yet. (Before M2.)
