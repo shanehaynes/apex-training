@@ -13,7 +13,7 @@ the Hono router; in M3 only, `api/_lib/handlers/workoutSessions.ts`
 the note's part of cancel), `api/_lib/eventCleanup.ts` and the detach path in
 `api/_lib/services/` (R30); `evals/` cases and scorer for the parse (new files only);
 `ios/Packages/ApexKit/Sources/ApexFeatures/Note/` (new); the note's cache and
-queue types in `ApexCore` (new files); `RootTabView.swift`, `Routing.swift` and
+queue types and the routine list and its matcher in `ApexCore` (new files); `RootTabView.swift`, `Routing.swift` and
 `YouTab.swift` (M6 only); the iOS board entry W18.
 **Forbidden:** gate-protected paths (tests this feature did not add, CI config,
 hooks, `scripts/merge-policy.mjs`); `MISSION.md`, `TECHSTACK.md`, `ROADMAP.md`;
@@ -61,9 +61,18 @@ table, in `USER_DATA_TABLES`. The cap of 20 is enforced in the handler. The
 parse stores which convention ids it was given, so the review can name the one
 a line was read with (R34).
 
+A third table, `note_routines`, keyed `(user_id, id)`: `name` (3 to 60
+characters), `body` (the lines as typed, at most 1,000 characters),
+timestamps; RLS as every table, in `USER_DATA_TABLES`. The handler enforces the
+caps of 50 routines and 20 lines, the no-blank-line rule, and name uniqueness,
+by normalising the athlete's other names as R7 step 1 does at each write; no
+normalised copy is stored, so a change to the normaliser cannot leave stale
+keys. The list of routines is never sent to the model: a routine reaches a
+parse only as text the athlete put in a note (R39, R40).
+
 **The grounding library** (`src/lib/notes/`, pure TypeScript, no model): takes a
 note and the model's positions and returns session writes plus flags. It owns
-R5–R9 and R11: bounds and overlap checks, reading digits from the note's
+R5–R9, R11 and R37: bounds and overlap checks, reading digits from the note's
 characters, expanding `3x12`, resolving names against the library, routing
 leftover text to exercise or session notes, the flag rules, and the line
 identity (exercise, text, position among identical lines) that lets R3 keep
@@ -92,6 +101,16 @@ function):
   and writes nothing; the confirming call writes the sets and the convention.
 - `PUT` and `DELETE /api/notes/conventions` edit the athlete's list (R35); the
   list is read through RLS.
+- `GET`, `PUT` and `DELETE /api/notes/routines` list, save, rename, edit and
+  delete a routine (R38, R41, R42), refusing a name that is another routine's
+  or, on save, a library entry's. The list carries each routine's `updated_at`
+  and is cached on the device for R39's chip.
+- `GET /api/notes/review` returns, for one session, its headings and the offer
+  each carries now ("Save as", "Fill", "Update" or none), worked out from the
+  stored note, the library and the current routines (R43). "Not now" on an
+  update is recorded in the parse's resolutions through `POST
+  /api/notes/resolve`. "Fill" needs no endpoint: the device inserts the lines
+  as the chip does and saves through `PUT /api/notes`; the next Finish parses.
 - `GET` of open flags for R17 is a PostgREST read of `workout_notes` through
   RLS, as other client reads are.
 
@@ -102,7 +121,10 @@ headers with a code-computed "last / year best" line that is rendered, not
 stored. The review reuses the session read the tracker already has, plus the
 parse's flags. Look and layout: Apex's own tokens, as in the mockup Shane
 approved 2026-12-14 (charcoal ground, note in JetBrains Mono, structured sets
-after Finish, dashed orange block for a flag).
+after Finish, dashed orange block for a flag). The routine chip (R39) sits in the
+keyboard's accessory bar, where the tracker already has one
+(`TrackerScreen.swift`), and matches against the cached routine list in
+`ApexCore`.
 
 **`TECHSTACK.md`.** No row changes. The AI row's rule applies: the parse prompt
 is a coach change and passes the eval gate (R27). The "model producing a
@@ -115,18 +137,18 @@ the previous one has merged (`scripts/merge-babysit.sh --yes`).
 
 ### M1 — Schema
 Delivers: none (the table R1 and R28 stand on)
-- [ ] `phaseN_workout_notes.sql` creates `workout_notes` and
-      `note_conventions` with RLS, adds
+- [ ] `phaseN_workout_notes.sql` creates `workout_notes`,
+      `note_conventions` and `note_routines` with RLS, adds
       `note_parse` to the `coach_runs.mode` check, and stamps the ledger; `N`
       from `scripts/next-phase.sh`, claimed when the PR opens.
-- [ ] Both tables are in `USER_DATA_TABLES` with their export keys; the account
+- [ ] All three tables are in `USER_DATA_TABLES` with their export keys; the account
       export and delete tests cover them.
 - [ ] Generated types are regenerated and committed.
 - [ ] Held: applied to production by hand before merge;
       `node scripts/prod-schema-check.mjs` exits 0 after.
 
 ### M2 — Grounding library
-Delivers: R5, R6, R7, R8, R9, R11, R36
+Delivers: R5, R6, R7, R8, R9, R11, R36, R37
 
 - [ ] `src/lib/notes/` turns (note, positions, library, history) into session
       writes and flags, with no I/O and no model.
@@ -139,13 +161,21 @@ Delivers: R5, R6, R7, R8, R9, R11, R36
       conventions that make the model assign the second one.
 - [ ] The "How many sets?" mark (R36): its trigger and each exemption; M3 saves
       the typed set and writes the answer through resolve, M5 shows the tap.
+- [ ] Headings (R37), from text, library and routine names with no positions:
+      an inferred heading and each thing that defeats it (a digit on the line,
+      a library match at any step, a match on two entries, one line under it, a
+      number-only line under it, not first in its group); a routine's name is a
+      heading with none, one or many lines under it, with a comment or
+      number-only line among them, and when a library entry also matches it. A
+      heading is not flagged, logs nothing, and has its own part in R8's
+      partition.
 - [ ] Line identity: editing one line leaves the others' identity unchanged;
       renaming a header changes the identity of every line under it; two
       identical lines under one exercise are distinct.
 
 ### M3 — Parse API and its eval
-Builds the server half of R2 (save), R16 (resolve), R33 (stating a meaning) and
-R35 (the list); each is delivered, with its client half, by the iOS milestone
+Builds the server half of R2 (save), R16 (resolve), R33 (stating a meaning),
+R35 (the list) and R38, R40, R41 and R42 (routines); each is delivered, with its client half, by the iOS milestone
 named below.
 Delivers: R1, R3, R4, R10, R12, R13, R14, R27, R28, R29, R30, R34
 - [ ] The three endpoints above, tested against a fake model client, including a
@@ -161,6 +191,18 @@ Delivers: R1, R3, R4, R10, R12, R13, R14, R27, R28, R29, R30, R34
 - [ ] A parse is given the athlete's conventions and records which it was
       given; resolve with a meaning re-reads one line, writes nothing until
       confirmed, then writes the sets and the convention; the 21st is refused.
+- [ ] The routine endpoints: list, save, rename, edit, delete; refused are a
+      name that is another routine's, a save under a library entry's name or
+      alias, the 51st routine, a 21st line, a blank line in the body, a body
+      over 1,000 characters (a multi-byte body at the limit is accepted) and a
+      name outside 3 to 60.
+- [ ] The parse is given the athlete's routine names for R37; the model request
+      holds the note and the conventions and no routine that is not in the
+      note.
+- [ ] The review read (R43): each offer against the current routines; no "Save
+      as" on an older note once the routine exists; "Update" only on a note
+      finished after the routine last changed, and not after "Not now"; nothing
+      left behind by a delete or rename; no offer on an over-limit group.
 - [ ] A missing key answers with the same error shape the coach uses; the key
       never appears in a response or a log line.
 - [ ] The parse eval suite exists, built from Shane's notes, and the
@@ -168,7 +210,7 @@ Delivers: R1, R3, R4, R10, R12, R13, R14, R27, R28, R29, R30, R34
       numbers.
 
 ### M4 — Note screen (iOS)
-Delivers: R2, R19, R20, R21, R22, R32
+Delivers: R2, R19, R20, R21, R22, R32, R39
 - [ ] The note screen: today's note, plan headers with last and year best,
       autosave to GRDB, the write queue carrying it, Finish in the top bar.
 - [ ] Typing with the network off, force-quitting and relaunching shows the same
@@ -176,25 +218,31 @@ Delivers: R2, R19, R20, R21, R22, R32
 - [ ] The first-open line (R32). The tip files belong to the onboarding board
       (`docs/onboarding/MASTER.md`); this lane adds its line through that
       board's lane, not by editing `content.ts` or `tips/index.ts` itself.
-- [ ] Snapshot tests for a planned note, a blank note and a note with the
-      keyboard up.
+- [ ] The routine chip (R39): the cached list and when it refreshes, the
+      match, fill with its blank lines, the Undo chip, Return untouched.
+- [ ] Snapshot tests for a planned note, a blank note, a note with the
+      keyboard up and a note with a chip showing.
 
 ### M5 — Review and flags (iOS)
-Delivers: R15, R16, R17, R18, R23, R31, R33
+Delivers: R15, R16, R17, R18, R23, R31, R33, R38, R40, R41, R43
 - [ ] The finished session shows structured sets with flagged lines marked, the
       resolve actions, and "Note".
 - [ ] "What does this mean?" on a flagged line: the answer, the re-read shown
       for confirmation, and the convention named on lines read with one.
+- [ ] A heading as its group's title, with "Save as", "Update" and "Not now",
+      and "Fill" opening the note with the lines inserted, as the review read
+      offers them; a refusal shown at the tap.
 - [ ] The Coach tab's open-flags list, linking to the line; empty state when
       none.
 - [ ] Past and future calendar entries open their note.
 
 ### M6 — Navigation and the switch (iOS)
-Delivers: R24, R25, R26, R35
+Delivers: R24, R25, R26, R35, R42
 - [ ] Tab bar and corner profile icon as R24; no Note tab without a key.
 - [ ] The switch on the profile page; off, a finish makes one model call
       (asserted against the mock server's request log).
 - [ ] The conventions list on the profile page, with edit and delete.
+- [ ] The routines list on the profile page, with rename, edit and delete.
 - [ ] The existing UI smoke test passes for a keyless athlete, unchanged.
 
 ### M7 — Device run
@@ -224,6 +272,11 @@ Shane's, from the design conversation 2026-12-10 to 2026-12-15:
   reading of that.
 - Apex learns an athlete's shorthand (2026-12-16): R33 to R35. How it is
   captured, used and edited is this session's design.
+- A group of lines can be saved under a name and filled into a later note by
+  typing the name (2026-12-25). It fills while typing, on a tap of a chip, not
+  on Return and not silently at Finish (2026-12-26). R37 to R43; the name
+  "routine", and how one is created, matched, updated and listed, are this
+  session's design.
 - iOS navigation: Note, Schedule, Coach, Analytics; profile in the corner.
 - Every calendar entry is a note: past is the log, future is the plan.
 - Coach comments may cost a separate call; an off switch on the profile page.
@@ -259,11 +312,46 @@ This session's, where the requirements left room; each is Shane's to overturn:
   and still returns positions; multiplying set counts is code.
 - A line read with a convention is not flagged (R34), or the feature would
   remove no taps. Open question 9 names the risk.
+- A routine is created from what the athlete already typed (a heading over a
+  group, then one tap in the review), not by a mark in the note. Shane's first
+  idea was quotes around the name; that is notation, costs a keyboard switch on
+  iOS, and asks the athlete to know mid-workout that a group is worth keeping.
+- "Routine", not "block": Apex already has training blocks, with a "Blocks"
+  list on the same profile page.
+- A filled routine is plain note text (R39, R40). Every set logged was in the
+  note when the athlete tapped Finish, so no rule for "sets the athlete did not
+  type" is needed, and R11 treats them as any others. "Fill" in the review
+  therefore opens the note; it does not log.
+- A routine's name is a heading before it is anything else (R37), so a short
+  day, a comment line or a later library entry cannot turn it into an unknown
+  exercise.
+- A routine is stored text and changes only on the athlete's tap (R41). Open
+  question 12 holds the alternative.
+- New headings are inferred in code from the text alone (R37), with no use of
+  the model's positions. Open question 13 names the misread.
+- The device computes two things itself for R39: the prefix test and where the
+  blank lines go. Neither is a number, and a typing-time chip cannot wait for a
+  request; but it is a departure from "a new client reimplements nothing", and
+  a second client would rebuild both. Offers in the review are the API's (R43).
 - A stale save is refused, not merged (R28); the device keeps the text.
 - Cancelling a session keeps the note's text (R30), because the note is the
   record; deleting the workout deletes it.
 
 ## Session log
+- 2026-12-26 · Shane: a saved, nameable group of lines ("Hip Warmup") that a
+  later note can call up; then, that it should fill while he types, on a tap.
+  R37 to R43, a third table `note_routines` in M1, and open questions 12
+  (update by tap or by last use), 13 (inferring a heading) and 14 (finishing
+  twice). Filling at typing time replaced filling at Finish, which would have
+  logged sets the note never showed. The `reviewer` agent's findings made a
+  routine's name always a heading, made "Fill" open the note instead of
+  logging, moved the offers to a read the API computes (R43), dropped a
+  most-recently-used order nothing could have written, and renamed "block".
+  Not verified: that the keyboard accessory works with the mono text view M4
+  plans, how iOS caches a list read (the refresh points in R39 are reasoned),
+  and "Fill" for an athlete whose key was removed since. Neither corpus note
+  has a heading, so R37's rule has not met real text.
+
 - 2026-12-24 · Shane: a missing set count should be flagged. R36. Where it
   could bite, and how R36 is shaped against each: a note nobody reviews would
   lose the set if the mark held it, so the typed set is saved and the mark only
@@ -326,11 +414,14 @@ event_date)` with `raw_text text not null`, `text_version integer not null defau
 not null default 'none'` checked against `none, pending, parsed, failed`,
 `parsed_at`, `parse_model`, `prompt_version`, `created_at`, `updated_at`; and
 table `note_conventions` keyed `(user_id, id)` with `body text not null` checked
-at 200 characters, `example_line text`, `created_at`, `updated_at`; RLS
+at 200 characters, `example_line text`, `created_at`, `updated_at`; and table
+`note_routines` keyed `(user_id, id)` with `name text not null` checked at 3 to
+60 characters, `body text not null` checked at 1,000 characters, `created_at`,
+`updated_at`; RLS
 select and write for the owner, matching `workout_exercise_notes` (phase54) as
 the model to copy; add `note_parse` to `coach_runs_mode_check` the way phase57
 set it; last statement stamps `migration_ledger`
-(`prod-schema-check.mjs --stamp <file>` prints it). Add both tables to
+(`prod-schema-check.mjs --stamp <file>` prints it). Add all three tables to
 `USER_DATA_TABLES` and `EXPORT_ORDER` in `api/_lib/handlers/account.ts` and
 extend `api/__tests__/account.test.ts`. Run `npm run db:reset-local && npm run
 db:types` and commit the types. The PR is held: Shane applies the migration to

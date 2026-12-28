@@ -225,13 +225,81 @@ ask afterwards.
   list (R17) carries it. A convention (R34) such as "no count means one set"
   ends it for that athlete.
 
+### Saved routines
+A routine is a named group of lines the athlete saved from one of their own
+notes: a warm-up, a finisher, anything they repeat. ("Block" already means a
+training block in Apex.) A heading is one of two things, decided on the note's
+stored text alone:
+
+- a line that is, by R7 step 1, the name of one of the athlete's routines and
+  opens a blank-line group, whatever is or is not under it. This comes before
+  any library match;
+- otherwise, a line with letters and no digit that opens a blank-line group,
+  reaches no library entry at any step of R7 (one that reaches several is
+  flagged as R7 says, and is not a heading), and has at least two lines under
+  it in that group, each beginning with a letter.
+
+- **R37** Code decides which lines are headings, from the rule above. It reads
+  the note's text, the library and the athlete's routines, and nothing the
+  model returned. A heading is not an exercise: it is never flagged as an
+  unknown one (R11), it logs nothing, and its characters are accounted for as a
+  heading (R8). The lines under it form a superset when R31 makes them one.
+- **R38** The review shows a heading as its group's title. Where the heading is
+  not a routine's name, and is not a library entry's name or alias by R7 step
+  1, the title offers "Save as <heading>". One tap stores the heading as the
+  name and the lines under it, as typed, as the routine. Apex saves no routine
+  on its own. Names are compared as R7 step 1 compares them, so an athlete
+  cannot hold two routines with one name. An athlete holds at most 50 routines;
+  a name is 3 to 60 characters; the lines are at most 20 and 1,000 characters,
+  as Postgres counts them, with no blank line among them. A group over a limit
+  gets no offer.
+- **R39** On the note screen, a chip above the keyboard offers a routine when
+  the cursor is at the end of a line that holds at least three characters and
+  nothing else, and those characters, lowercased with everything but letters
+  and digits dropped, are the start of the routine's name treated the same way.
+  At most three chips show, shortest name first. Tapping a chip replaces the
+  line with the heading and the routine's lines, with a blank line added above
+  when the line above has text and below when the line below has text; none is
+  added at the first or last line of the stored note. The chip then reads
+  "Undo" until the next keystroke; tapping it restores the line as typed.
+  Return is always a new line and never fills. Matching and filling happen on
+  the device from its cached list, with no request. The list is fetched when
+  the note screen opens and after any routine is saved or changed on that
+  device; a stale list fills what it holds, which the athlete sees. Filled
+  lines are ordinary note text from then on: the athlete edits them, and
+  nothing links them back to the routine.
+- **R40** A routine's name standing alone, with nothing under it, is not
+  filled at Finish. The review shows it as a title with "Fill <name>?". The tap
+  opens the note with the routine's lines inserted under that line, as R39's
+  chip inserts them, and logs nothing: the lines are logged when the athlete
+  taps Finish, as any edit is (R3). It is an offer, not a flag: it holds no
+  set, and it is not in the open-flags list (R17). A routine is never expanded
+  without the athlete.
+- **R41** A routine changes only when the athlete changes it. The review of a
+  note finished after the routine last changed, whose lines under that
+  routine's heading differ from the routine's (compared line by line, spaces at
+  either end ignored), offers "Update <name>". One tap replaces the routine's
+  lines with that group's. "Not now" leaves the routine as it was and the offer
+  does not show on that note again. No note already saved changes when a
+  routine does.
+- **R42** The profile page lists the athlete's routines. Each can be renamed,
+  edited as text, or deleted, under R38's limits; none of these changes any
+  note or any saved set. Routines are in the account export and removed with
+  the account.
+- **R43** "Save as", "Fill" and "Update" are worked out by the API each time a
+  review is read, against the athlete's routines as they are then. A note
+  parsed before a routine existed stops offering "Save as" once it does; a
+  deleted or renamed routine leaves no offer behind. Saving, updating, renaming
+  and deleting a routine need a connection, and a refusal is shown at the tap.
+
 ## Out of scope
 - A note screen on the web. The API serves any client; the web UI is a later
   feature.
 - Apex paying for parsing. It stays on the athlete's key (Shane, 2026-12-14);
   the managed tier is the `TECHSTACK.md` exit.
 - Structuring a note while the athlete types, and any deterministic parser as a
-  first pass. One model pass at Finish (Shane, 2026-12-13).
+  first pass. One model pass at Finish (Shane, 2026-12-13). R39's chip inserts
+  text the athlete saved; it structures nothing.
 - Reusing the W17 voice grammar. It is Swift in `ApexCore`; parsing is
   server-side TypeScript.
 - Finishing automatically on idle or on leaving the app.
@@ -243,6 +311,13 @@ ask afterwards.
 - A notation for delineating workouts.
 - Conventions Apex proposes or infers, and conventions shared between athletes.
   Each athlete's are their own words (R33).
+- A routine of more than one blank-line group, a routine inside a routine, a
+  routine with blanks to fill in, routines Apex proposes, and routines shared
+  between athletes. A whole planned workout is already a prefilled note (R20).
+- A heading that carries a number ("3 rounds", "EMOM 10"). It is not inferred
+  as a heading; it becomes one only as the name of a routine the athlete
+  renamed to it (R42).
+- A chip that completes exercise names. R39's chip offers routines only.
 
 ## Open questions
 Each needs Shane before the milestone named.
@@ -252,7 +327,8 @@ Each needs Shane before the milestone named.
    a roadmap change, which is held.)
 2. **Privacy.** `legal/privacy-v2.md` §4.1 lists what reaches Anthropic. A raw
    note is a new item there, and so are the athlete's conventions (R34), sent
-   with it. Does it ride the privacy-v3 bump W16 already needs,
+   with it. Routines (R38) are stored athlete text that reaches Anthropic only
+   as part of a note they were filled into. Does it ride the privacy-v3 bump W16 already needs,
    or take its own? (Before any build that can send a note reaches TestFlight.)
 3. **Article VI.** R5 keeps the model from writing a digit: it points, code
    reads. It does not keep the model from deciding what a digit means (weight or
@@ -303,3 +379,22 @@ Each needs Shane before the milestone named.
     them; or flag every two-number line until a convention covers it. Shane's
     labels (2026-12-24) confirm both orders occur in one note. Decide after
     more notes. (Before M2.)
+12. **Does a routine follow its last use?** R41 changes a routine only on a
+    tap, so a day the athlete cut the warm-up short does not shrink it for
+    good. The cost: a routine exists to be edited to the day's numbers, so
+    "Update" will show on most reviews of a loaded routine. The alternative is
+    that a routine always fills with the lines last finished under its heading,
+    with no "Update" at all: no offer to read, and one short day rewrites it.
+    Recommended: the tap. (Before M5.)
+13. **Is a heading safe to infer?** R37 reads an unknown, digitless first line
+    over two or more lines as a heading. An exercise the library does not know,
+    typed with no numbers at the top of a superset, is then shown as that
+    group's title with "Save as", and loses the unknown-exercise flag (R11)
+    that was the one prompt to create it. It logs nothing either way, since it
+    has no numbers. The alternative is a mark on the heading (the quotes first
+    suggested), which is notation. Recommended: infer; count misreads in the
+    corpus and at M7. Neither note in `corpus/` has a heading yet. (Before M2.)
+14. **Finishing twice.** R3 lets a finished note be edited and finished again,
+    and R40's "Fill" leads there. Whether the second Finish moves the
+    session's finish time and duration (R29) is not stated anywhere.
+    Recommended: it does not. (Before M3.)
