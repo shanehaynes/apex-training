@@ -1504,6 +1504,102 @@ internal enum PublicSchema {
       case name = "name"
     }
   }
+  internal struct NoteConventionsSelect: Codable, Hashable, Sendable {
+    internal let body: String
+    internal let createdAt: String
+    internal let exampleLine: String?
+    internal let id: UUID
+    internal let updatedAt: String
+    internal let userId: UUID
+    internal enum CodingKeys: String, CodingKey {
+      case body = "body"
+      case createdAt = "created_at"
+      case exampleLine = "example_line"
+      case id = "id"
+      case updatedAt = "updated_at"
+      case userId = "user_id"
+    }
+  }
+  internal struct NoteConventionsInsert: Codable, Hashable, Sendable {
+    internal let body: String
+    internal let createdAt: String?
+    internal let exampleLine: String?
+    internal let id: UUID?
+    internal let updatedAt: String?
+    internal let userId: UUID
+    internal enum CodingKeys: String, CodingKey {
+      case body = "body"
+      case createdAt = "created_at"
+      case exampleLine = "example_line"
+      case id = "id"
+      case updatedAt = "updated_at"
+      case userId = "user_id"
+    }
+  }
+  internal struct NoteConventionsUpdate: Codable, Hashable, Sendable {
+    internal let body: String?
+    internal let createdAt: String?
+    internal let exampleLine: String?
+    internal let id: UUID?
+    internal let updatedAt: String?
+    internal let userId: UUID?
+    internal enum CodingKeys: String, CodingKey {
+      case body = "body"
+      case createdAt = "created_at"
+      case exampleLine = "example_line"
+      case id = "id"
+      case updatedAt = "updated_at"
+      case userId = "user_id"
+    }
+  }
+  internal struct NoteRoutinesSelect: Codable, Hashable, Sendable {
+    internal let body: String
+    internal let createdAt: String
+    internal let id: UUID
+    internal let name: String
+    internal let updatedAt: String
+    internal let userId: UUID
+    internal enum CodingKeys: String, CodingKey {
+      case body = "body"
+      case createdAt = "created_at"
+      case id = "id"
+      case name = "name"
+      case updatedAt = "updated_at"
+      case userId = "user_id"
+    }
+  }
+  internal struct NoteRoutinesInsert: Codable, Hashable, Sendable {
+    internal let body: String
+    internal let createdAt: String?
+    internal let id: UUID?
+    internal let name: String
+    internal let updatedAt: String?
+    internal let userId: UUID
+    internal enum CodingKeys: String, CodingKey {
+      case body = "body"
+      case createdAt = "created_at"
+      case id = "id"
+      case name = "name"
+      case updatedAt = "updated_at"
+      case userId = "user_id"
+    }
+  }
+  internal struct NoteRoutinesUpdate: Codable, Hashable, Sendable {
+    internal let body: String?
+    internal let createdAt: String?
+    internal let id: UUID?
+    internal let name: String?
+    internal let updatedAt: String?
+    internal let userId: UUID?
+    internal enum CodingKeys: String, CodingKey {
+      case body = "body"
+      case createdAt = "created_at"
+      case id = "id"
+      case name = "name"
+      case updatedAt = "updated_at"
+      case userId = "user_id"
+    }
+  }
   internal struct OauthClientsSelect: Codable, Hashable, Sendable {
     internal let clientId: String
     internal let clientName: String
@@ -2844,6 +2940,90 @@ internal enum PublicSchema {
       case exerciseId = "exercise_id"
       case note = "note"
       case section = "section"
+      case updatedAt = "updated_at"
+      case userId = "user_id"
+    }
+  }
+  internal struct WorkoutNotesSelect: Codable, Hashable, Sendable {
+    internal let createdAt: String
+    internal let eventDate: String
+    internal let eventId: String
+    internal let parse: AnyJSON?
+    internal let parseModel: String?
+    internal let parseStatus: String
+    internal let parsedAt: String?
+    internal let promptVersion: String?
+    internal let rawText: String
+    internal let textVersion: Int32
+    internal let updatedAt: String
+    internal let userId: UUID
+    internal enum CodingKeys: String, CodingKey {
+      case createdAt = "created_at"
+      case eventDate = "event_date"
+      case eventId = "event_id"
+      case parse = "parse"
+      case parseModel = "parse_model"
+      case parseStatus = "parse_status"
+      case parsedAt = "parsed_at"
+      case promptVersion = "prompt_version"
+      case rawText = "raw_text"
+      case textVersion = "text_version"
+      case updatedAt = "updated_at"
+      case userId = "user_id"
+    }
+  }
+  internal struct WorkoutNotesInsert: Codable, Hashable, Sendable {
+    internal let createdAt: String?
+    internal let eventDate: String
+    internal let eventId: String
+    internal let parse: AnyJSON?
+    internal let parseModel: String?
+    internal let parseStatus: String?
+    internal let parsedAt: String?
+    internal let promptVersion: String?
+    internal let rawText: String
+    internal let textVersion: Int32?
+    internal let updatedAt: String?
+    internal let userId: UUID
+    internal enum CodingKeys: String, CodingKey {
+      case createdAt = "created_at"
+      case eventDate = "event_date"
+      case eventId = "event_id"
+      case parse = "parse"
+      case parseModel = "parse_model"
+      case parseStatus = "parse_status"
+      case parsedAt = "parsed_at"
+      case promptVersion = "prompt_version"
+      case rawText = "raw_text"
+      case textVersion = "text_version"
+      case updatedAt = "updated_at"
+      case userId = "user_id"
+    }
+  }
+  internal struct WorkoutNotesUpdate: Codable, Hashable, Sendable {
+    internal let createdAt: String?
+    internal let eventDate: String?
+    internal let eventId: String?
+    internal let parse: AnyJSON?
+    internal let parseModel: String?
+    internal let parseStatus: String?
+    internal let parsedAt: String?
+    internal let promptVersion: String?
+    internal let rawText: String?
+    internal let textVersion: Int32?
+    internal let updatedAt: String?
+    internal let userId: UUID?
+    internal enum CodingKeys: String, CodingKey {
+      case createdAt = "created_at"
+      case eventDate = "event_date"
+      case eventId = "event_id"
+      case parse = "parse"
+      case parseModel = "parse_model"
+      case parseStatus = "parse_status"
+      case parsedAt = "parsed_at"
+      case promptVersion = "prompt_version"
+      case rawText = "raw_text"
+      case textVersion = "text_version"
       case updatedAt = "updated_at"
       case userId = "user_id"
     }

@@ -837,6 +837,60 @@ export type Database = {
         }
         Relationships: []
       }
+      note_conventions: {
+        Row: {
+          body: string
+          created_at: string
+          example_line: string | null
+          id: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          body: string
+          created_at?: string
+          example_line?: string | null
+          id?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          body?: string
+          created_at?: string
+          example_line?: string | null
+          id?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      note_routines: {
+        Row: {
+          body: string
+          created_at: string
+          id: string
+          name: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          body: string
+          created_at?: string
+          id?: string
+          name: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          body?: string
+          created_at?: string
+          id?: string
+          name?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       oauth_clients: {
         Row: {
           client_id: string
@@ -1579,6 +1633,51 @@ export type Database = {
           exercise_id?: string
           note?: string
           section?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      workout_notes: {
+        Row: {
+          created_at: string
+          event_date: string
+          event_id: string
+          parse: Json | null
+          parse_model: string | null
+          parse_status: string
+          parsed_at: string | null
+          prompt_version: string | null
+          raw_text: string
+          text_version: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          event_date: string
+          event_id: string
+          parse?: Json | null
+          parse_model?: string | null
+          parse_status?: string
+          parsed_at?: string | null
+          prompt_version?: string | null
+          raw_text: string
+          text_version?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          event_date?: string
+          event_id?: string
+          parse?: Json | null
+          parse_model?: string | null
+          parse_status?: string
+          parsed_at?: string | null
+          prompt_version?: string | null
+          raw_text?: string
+          text_version?: number
           updated_at?: string
           user_id?: string
         }

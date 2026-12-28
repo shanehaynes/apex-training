@@ -137,13 +137,13 @@ the previous one has merged (`scripts/merge-babysit.sh --yes`).
 
 ### M1 — Schema
 Delivers: none (the table R1 and R28 stand on)
-- [ ] `phaseN_workout_notes.sql` creates `workout_notes`,
+- [x] `phaseN_workout_notes.sql` creates `workout_notes`,
       `note_conventions` and `note_routines` with RLS, adds
       `note_parse` to the `coach_runs.mode` check, and stamps the ledger; `N`
       from `scripts/next-phase.sh`, claimed when the PR opens.
-- [ ] All three tables are in `USER_DATA_TABLES` with their export keys; the account
+- [x] All three tables are in `USER_DATA_TABLES` with their export keys; the account
       export and delete tests cover them.
-- [ ] Generated types are regenerated and committed.
+- [x] Generated types are regenerated and committed.
 - [ ] Held: applied to production by hand before merge;
       `node scripts/prod-schema-check.mjs` exits 0 after.
 
