@@ -2949,8 +2949,10 @@ internal enum PublicSchema {
     internal let eventDate: String
     internal let eventId: String
     internal let parse: AnyJSON?
+    internal let parseClaimedAt: String?
     internal let parseModel: String?
     internal let parseStatus: String
+    internal let parseTextVersion: Int32?
     internal let parsedAt: String?
     internal let promptVersion: String?
     internal let rawText: String
@@ -2962,8 +2964,10 @@ internal enum PublicSchema {
       case eventDate = "event_date"
       case eventId = "event_id"
       case parse = "parse"
+      case parseClaimedAt = "parse_claimed_at"
       case parseModel = "parse_model"
       case parseStatus = "parse_status"
+      case parseTextVersion = "parse_text_version"
       case parsedAt = "parsed_at"
       case promptVersion = "prompt_version"
       case rawText = "raw_text"
@@ -2977,8 +2981,10 @@ internal enum PublicSchema {
     internal let eventDate: String
     internal let eventId: String
     internal let parse: AnyJSON?
+    internal let parseClaimedAt: String?
     internal let parseModel: String?
     internal let parseStatus: String?
+    internal let parseTextVersion: Int32?
     internal let parsedAt: String?
     internal let promptVersion: String?
     internal let rawText: String
@@ -2990,8 +2996,10 @@ internal enum PublicSchema {
       case eventDate = "event_date"
       case eventId = "event_id"
       case parse = "parse"
+      case parseClaimedAt = "parse_claimed_at"
       case parseModel = "parse_model"
       case parseStatus = "parse_status"
+      case parseTextVersion = "parse_text_version"
       case parsedAt = "parsed_at"
       case promptVersion = "prompt_version"
       case rawText = "raw_text"
@@ -3005,8 +3013,10 @@ internal enum PublicSchema {
     internal let eventDate: String?
     internal let eventId: String?
     internal let parse: AnyJSON?
+    internal let parseClaimedAt: String?
     internal let parseModel: String?
     internal let parseStatus: String?
+    internal let parseTextVersion: Int32?
     internal let parsedAt: String?
     internal let promptVersion: String?
     internal let rawText: String?
@@ -3018,8 +3028,10 @@ internal enum PublicSchema {
       case eventDate = "event_date"
       case eventId = "event_id"
       case parse = "parse"
+      case parseClaimedAt = "parse_claimed_at"
       case parseModel = "parse_model"
       case parseStatus = "parse_status"
+      case parseTextVersion = "parse_text_version"
       case parsedAt = "parsed_at"
       case promptVersion = "prompt_version"
       case rawText = "raw_text"

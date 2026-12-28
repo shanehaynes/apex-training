@@ -27,7 +27,8 @@
 -- holds the rest (20 conventions, 50 routines, 20 lines in a routine, no
 -- blank line, name uniqueness after normalising), because they need the
 -- athlete's other rows or the normaliser, and no normalised copy is stored.
--- raw_text's bound is a ceiling against abuse, far above any real note.
+-- raw_text's bound is a ceiling against abuse, far above any real note; the
+-- parse, parse_model and prompt_version are written by the handler alone.
 --
 -- WHO WRITES
 -- /api/notes (api/_lib/handlers/notes.ts), added by the milestones after
@@ -52,8 +53,14 @@ create table if not exists workout_notes (
   raw_text       text        not null check (char_length(raw_text) <= 20000),
   text_version   integer     not null default 1 check (text_version >= 1),
   parse          jsonb,
+  -- The text_version the stored parse read. Behind text_version, the parse
+  -- is of older text (R3, R28).
+  parse_text_version integer,
   parse_status   text        not null default 'none'
                              check (parse_status in ('none','pending','parsed','failed')),
+  -- When the pending parse was claimed. updated_at moves with every autosave,
+  -- so it cannot say a parse has been pending five minutes (R14).
+  parse_claimed_at timestamptz,
   parsed_at      timestamptz,
   parse_model    text,
   prompt_version text,
@@ -71,7 +78,7 @@ create table if not exists note_conventions (
   user_id      uuid        not null references auth.users (id) on delete cascade,
   id           uuid        not null default gen_random_uuid(),
   body         text        not null check (char_length(body) between 1 and 200),
-  example_line text,
+  example_line text        check (char_length(example_line) <= 2000),
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
   primary key (user_id, id)
@@ -105,4 +112,4 @@ alter table public.coach_runs
 
 notify pgrst, 'reload schema';
 
-insert into public.migration_ledger (name, fingerprint) values ('phase62_workout_notes', '45f096aefb8e02e9') on conflict do nothing;
+insert into public.migration_ledger (name, fingerprint) values ('phase62_workout_notes', '54ac965b0635516b') on conflict do nothing;

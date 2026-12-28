@@ -1644,8 +1644,10 @@ export type Database = {
           event_date: string
           event_id: string
           parse: Json | null
+          parse_claimed_at: string | null
           parse_model: string | null
           parse_status: string
+          parse_text_version: number | null
           parsed_at: string | null
           prompt_version: string | null
           raw_text: string
@@ -1658,8 +1660,10 @@ export type Database = {
           event_date: string
           event_id: string
           parse?: Json | null
+          parse_claimed_at?: string | null
           parse_model?: string | null
           parse_status?: string
+          parse_text_version?: number | null
           parsed_at?: string | null
           prompt_version?: string | null
           raw_text: string
@@ -1672,8 +1676,10 @@ export type Database = {
           event_date?: string
           event_id?: string
           parse?: Json | null
+          parse_claimed_at?: string | null
           parse_model?: string | null
           parse_status?: string
+          parse_text_version?: number | null
           parsed_at?: string | null
           prompt_version?: string | null
           raw_text?: string
