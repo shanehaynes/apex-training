@@ -32,6 +32,9 @@ export const USER_DATA_TABLES = [
   'workout_set_logs',
   'workout_cardio_logs',
   'workout_exercise_notes',
+  'workout_notes',
+  'note_conventions',
+  'note_routines',
   'exercise_definitions',
   'definition_mutations_log',
   'workout_templates',
@@ -83,6 +86,7 @@ export const EXPORTED_TABLES = [...USER_DATA_TABLES, ...NON_CASCADING_TABLES] as
 export const EXPORT_ORDER: Partial<Record<(typeof EXPORTED_TABLES)[number], readonly string[]>> = {
   workout_completions: ['event_id'],
   workout_exercise_notes: ['event_id', 'event_date', 'section', 'exercise_id'],
+  workout_notes: ['event_id', 'event_date'],
   activity_streams: ['event_id', 'event_date'],
   provider_activity_imports: ['provider', 'activity_id'],
   api_request_counts: ['bucket', 'window_start'],

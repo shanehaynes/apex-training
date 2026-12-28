@@ -24,7 +24,7 @@ read-only imports); `api/chat.ts`; `src/styles/app.css`, `content.ts`,
 **Depends on:** Open questions 1–6 in `requirements.md`, each before the
 milestone it names. The privacy text (question 2) is Shane's PR and must be live
 before M4 reaches TestFlight.
-**Status:** not started. Spec only (this PR).
+**Status:** building (Shane, 2026-12-28). M1 in PR.
 
 ## Approach
 
@@ -99,8 +99,8 @@ function):
   writes its sets and the alias. With a stated meaning (R33) it first answers
   with a re-read of that one line (one model call, logged as R10 logs a parse)
   and writes nothing; the confirming call writes the sets and the convention.
-- `PUT` and `DELETE /api/notes/conventions` edit the athlete's list (R35); the
-  list is read through RLS.
+- `GET`, `PUT` and `DELETE /api/notes/conventions` read and edit the athlete's
+  list (R35).
 - `GET`, `PUT` and `DELETE /api/notes/routines` list, save, rename, edit and
   delete a routine (R38, R41, R42), refusing a name that is another routine's
   or, on save, a library entry's. The list carries each routine's `updated_at`
@@ -111,8 +111,8 @@ function):
   update is recorded in the parse's resolutions through `POST
   /api/notes/resolve`. "Fill" needs no endpoint: the device inserts the lines
   as the chip does and saves through `PUT /api/notes`; the next Finish parses.
-- `GET` of open flags for R17 is a PostgREST read of `workout_notes` through
-  RLS, as other client reads are.
+- `GET /api/notes/flags` returns the open flags for R17. The tables have no
+  owner policy (phase62), so no client reads them through PostgREST.
 
 **iOS** (W18 on the iOS board; lanes start at `docs/ios/MASTER.md`). The note is
 cached in GRDB and written through the write queue like every other write. The
@@ -338,6 +338,19 @@ This session's, where the requirements left room; each is Shane's to overturn:
   record; deleting the workout deletes it.
 
 ## Session log
+- 2026-12-28 · Shane: build it on iOS so he can use it; questions 12 to 14
+  "will get answered in the field". Read as: every open question is built at
+  its recommended answer and revisited from use, except 2 (privacy), which is
+  legal text and stays Shane's PR before a build that can send a note reaches
+  TestFlight, and 6 (the corpus), which the eval needs before M3 merges. His
+  direct request stands in for question 1; `ROADMAP.md` is not edited here.
+  M1 written as `phase62_workout_notes.sql`. The three tables take phase54's
+  posture (RLS on, no policies, service role only), not the owner-read policy
+  this plan first named: every table since phase49 is built that way, so the
+  open-flags read (R17) and the conventions list (R35) become reads through
+  `/api/notes` in M3 instead of PostgREST. `raw_text` is capped at 20,000
+  characters, a ceiling the requirements do not name.
+
 - 2026-12-26 · Shane: a saved, nameable group of lines ("Hip Warmup") that a
   later note can call up; then, that it should fill while he types, on a tap.
   R37 to R43, a third table `note_routines` in M1, and open questions 12
