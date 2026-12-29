@@ -80,7 +80,14 @@ unchanged lines. It is where the truth of the numbers is
 tested. The model can be wrong; this cannot write a digit the athlete did not
 type, cannot attribute a line to an exercise code did not match, and cannot let
 a record through unconfirmed. What it cannot rule out is a non-record set with
-weight and reps swapped; R27 measures that.
+weight and reps swapped; R27 measures that, and R11's last-session rule catches
+the cases history can see.
+
+The model is not asked for character offsets, which it would have to count.
+It returns, per numbered line, the pieces it sees as quoted text with a role,
+in order; `locatePositions` finds each quote in that line and turns it into a
+position, and `groundNote` reads only positions. The model's text is used to
+find the note's characters, never in place of them.
 
 **API** (`api/_lib/handlers/notes.ts`, behind the Hono router; no new root
 function):
@@ -148,20 +155,20 @@ Delivers: none (the table R1 and R28 stand on)
       `node scripts/prod-schema-check.mjs` exits 0 after.
 
 ### M2 — Grounding library
-Delivers: R5, R6, R7, R8, R9, R11, R36, R37
+Delivers: R5, R6, R7, R8, R9, R11, R37
 
-- [ ] `src/lib/notes/` turns (note, positions, library, history) into session
+- [x] `src/lib/notes/` turns (note, positions, library, history) into session
       writes and flags, with no I/O and no model.
-- [ ] A property test: for any note and any positions, every number in the
+- [x] A property test: for any note and any positions, every number in the
       output is a substring of the note at the position claimed.
-- [ ] Each flag rule in R11 has a case that trips it and one that does not.
-- [ ] Superset grouping from blank lines (R31's rule), with a no-blank-line note
+- [x] Each flag rule in R11 has a case that trips it and one that does not.
+- [x] Superset grouping from blank lines (R31's rule), with a no-blank-line note
       yielding none; M3 writes the groups and M5 shows them.
-- [ ] Two set counts on one line multiply (R34's arithmetic); M3 supplies the
+- [x] Two set counts on one line multiply (R34's arithmetic); M3 supplies the
       conventions that make the model assign the second one.
-- [ ] The "How many sets?" mark (R36): its trigger and each exemption; M3 saves
+- [x] The "How many sets?" mark (R36): its trigger and each exemption; M3 saves
       the typed set and writes the answer through resolve, M5 shows the tap.
-- [ ] Headings (R37), from text, library and routine names with no positions:
+- [x] Headings (R37), from text, library and routine names with no positions:
       an inferred heading and each thing that defeats it (a digit on the line,
       a library match at any step, a match on two entries, one line under it, a
       number-only line under it, not first in its group); a routine's name is a
@@ -169,7 +176,7 @@ Delivers: R5, R6, R7, R8, R9, R11, R36, R37
       number-only line among them, and when a library entry also matches it. A
       heading is not flagged, logs nothing, and has its own part in R8's
       partition.
-- [ ] Line identity: editing one line leaves the others' identity unchanged;
+- [x] Line identity: editing one line leaves the others' identity unchanged;
       renaming a header changes the identity of every line under it; two
       identical lines under one exercise are distinct.
 
@@ -177,7 +184,7 @@ Delivers: R5, R6, R7, R8, R9, R11, R36, R37
 Builds the server half of R2 (save), R16 (resolve), R33 (stating a meaning),
 R35 (the list) and R38, R40, R41 and R42 (routines); each is delivered, with its client half, by the iOS milestone
 named below.
-Delivers: R1, R3, R4, R10, R12, R13, R14, R27, R28, R29, R30, R34
+Delivers: R1, R3, R4, R10, R12, R13, R14, R27, R28, R29, R30, R34, R36
 - [ ] The three endpoints above, tested against a fake model client, including a
       model that returns garbage, one that times out, and a replayed request.
 - [ ] Unflagged sets land in the session's logs; flagged sets land in no log
@@ -338,6 +345,26 @@ This session's, where the requirements left room; each is Shane's to overturn:
   record; deleting the workout deletes it.
 
 ## Session log
+- 2026-12-29 · M2 built: `src/lib/notes/` (`locatePositions`, `groundNote`,
+  `resolveName`, `findHeadings`) and 109 tests, both corpus notes among them.
+  Decided here, each Shane's to overturn: the model quotes text and code
+  locates it, instead of the model counting offsets (R5); a closed list of
+  marks is notation, every other leftover word is a note (R8); R7 step 2
+  allows one mistyped word per name, and the filler words are listed; numbers
+  that do not pair into sets are rejected (R6); open question 11 is built as a
+  last-session rule with no threshold (R11); two set counts with no convention
+  are held whether or not the model said so (R34); a line with sets and no
+  exercise, or a nameless line that opens with words, is held (R11); a line
+  read with a convention is not asked "How many sets?" (R36). R36 moved from
+  M2's delivery to M3's, where its service half lands; R11's service proof
+  moved to R13's row. Weights are written with their unit made explicit, as
+  the tracker stores them (`15` becomes `15 lb`); the digits are the note's.
+  History reaches the library as earlier set rows, and the caller leaves out
+  the session's own. Not verified: the library against Shane's real 101-entry
+  library (the tests use the entries the corpus tables name); whether a model
+  quotes pieces reliably in order (M3's eval); `locatePositions` on a note of
+  20,000 characters for speed.
+
 - 2026-12-26 · Shane: a saved, nameable group of lines ("Hip Warmup") that a
   later note can call up; then, that it should fill while he types, on a tap.
   R37 to R43, a third table `note_routines` in M1, and open questions 12
@@ -406,24 +433,30 @@ This session's, where the requirements left room; each is Shane's to overturn:
 ## Learned
 
 ## Next brief
-**M1 — Schema, once open questions 1 and 2 are answered.** Cut
-`db/note-logging-m1` with `scripts/git-new.sh`. Write
-`supabase/migrations/phaseN_workout_notes.sql` (`N` from
-`scripts/next-phase.sh`): table `workout_notes` keyed `(user_id, event_id,
-event_date)` with `raw_text text not null`, `text_version integer not null default 1`, `parse jsonb`, `parse_status text
-not null default 'none'` checked against `none, pending, parsed, failed`,
-`parsed_at`, `parse_model`, `prompt_version`, `created_at`, `updated_at`; and
-table `note_conventions` keyed `(user_id, id)` with `body text not null` checked
-at 200 characters, `example_line text`, `created_at`, `updated_at`; and table
-`note_routines` keyed `(user_id, id)` with `name text not null` checked at 3 to
-60 characters, `body text not null` checked at 1,000 characters, `created_at`,
-`updated_at`; RLS
-select and write for the owner, matching `workout_exercise_notes` (phase54) as
-the model to copy; add `note_parse` to `coach_runs_mode_check` the way phase57
-set it; last statement stamps `migration_ledger`
-(`prod-schema-check.mjs --stamp <file>` prints it). Add all three tables to
-`USER_DATA_TABLES` and `EXPORT_ORDER` in `api/_lib/handlers/account.ts` and
-extend `api/__tests__/account.test.ts`. Run `npm run db:reset-local && npm run
-db:types` and commit the types. The PR is held: Shane applies the migration to
-production, `prod-schema-check.mjs` exits 0, then `shipit`. Check M1's boxes;
-M1 delivers no requirement on its own, so `validation.md` does not change.
+**M3 — Parse API and its eval.** Cut `feat/note-logging-m3` once M1 (#588) and
+M2 have merged. Start with the extraction: move the session writes out of
+`api/_lib/handlers/workoutSessions.ts` into `api/_lib/services/` with that
+handler's tests unchanged, in a commit of its own. Then
+`api/_lib/services/notes.ts` and `api/_lib/handlers/notes.ts` behind the Hono
+router: `GET` and `PUT /api/notes` (versioned saves, a client id on the first
+save of a blank note, a stale save refused), `POST /api/notes/parse` (claim on
+`(session, text_version)` with `parse_claimed_at`, the key from
+`getAnthropicKey`, one model call, `locatePositions` then `groundNote` from
+`src/lib/notes/`, `writes.sets` through the extracted service, the whole
+grounded result stored in `parse` with `parse_text_version`, one `coach_runs`
+row with `mode = 'note_parse'`, Finish through the tracker's finish path),
+`POST /api/notes/resolve`, the conventions and routines endpoints, `GET
+/api/notes/review` and `GET /api/notes/flags`. Feed `groundNote` the library
+without archived entries, the athlete's routine names and convention ids, and
+earlier performed set rows without this session's own. Carry confirmations
+across a re-parse by `identity` (R3). The prompt numbers the note's lines and
+asks for `ModelLine[]`: pieces as quoted text with roles, in order, never a
+number of the model's own; it is given the conventions and no routine. Open
+question 5 is built at its recommendation (the cheapest catalog model that
+passes R27). The eval: cases in `evals/` from `corpus/`, a scorer for R27's
+two numbers, run by the `eval-analyst` agent; it needs at least 20 of Shane's
+notes (question 6) before the PR merges, and two exist. Tests are the service
+and handler rows of `validation.md` for R1, R3, R4, R10, R12, R13, R14, R28,
+R29, R30, R34 and R36, against a fake model client that can return garbage,
+time out and be replayed. The `reviewer` agent before the PR; the
+`app-verifier` agent parses one note against the local stack after it.
