@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { indexLibrary, oneLetterOff, resolveName, sameName } from '../names';
+import { indexLibrary, oneLetterOff, resolveName, sameName, sameWordsKey } from '../names';
 import { LIBRARY, entry } from './helpers';
 
 // R7: which library entry a typed name is. docs/specs/note-logging/requirements.md.
@@ -25,6 +25,8 @@ describe('R7 step 1: the same words', () => {
     expect(resolveName('SL RDL', index)).toEqual(resolved('sl-rdl', 1));
     expect(resolveName('Landmine press w reach', index)).toEqual(resolved('landmine', 1));
     expect(resolveName('Landmine press with the reach', index)).toEqual(resolved('landmine', 1));
+    // "A" is not filler: A-skips are not skips.
+    expect(resolveName('A skips', indexLibrary([entry('skips', 'Skips')])).status).toBe('none');
     const lib = indexLibrary([entry('db-row', 'Dumbbell Row'), entry('bb-row', 'Barbell Row')]);
     expect(resolveName('DB row', lib)).toEqual(resolved('db-row', 1));
     expect(resolveName('BB rows', lib)).toEqual(resolved('bb-row', 1));
@@ -63,6 +65,10 @@ describe('R7 step 2: one letter off in a word of five or more', () => {
     expect(resolveName('Pulups', index)).toEqual(resolved('pullups', 2));
   });
 
+  it('never takes a digit for a mistyped letter', () => {
+    expect(resolveName('Row 1000m', indexLibrary([entry('row', 'Row 2000m')])).status).toBe('none');
+  });
+
   it('oneLetterOff is exactly one edit', () => {
     expect(oneLetterOff('singe', 'single')).toBe(true);
     expect(oneLetterOff('landline', 'landmine')).toBe(true);
@@ -82,6 +88,11 @@ describe('R7 step 3: typed words inside an entry one word longer', () => {
     expect(resolveName('Offset ring', index).status).toBe('none');
   });
 
+  it('needs two different words once filler is dropped', () => {
+    const lib = indexLibrary([entry('a', 'Ring Dips'), entry('b', 'Overhead Press')]);
+    for (const typed of ['the ring', 'press w', 'ring ring', 'press of the']) expect(resolveName(typed, lib).status, typed).toBe('none');
+  });
+
   it('never matches one word, whatever the library holds', () => {
     expect(resolveName('ring', index).status).toBe('none');
     expect(resolveName('press', index).status).toBe('none');
@@ -96,6 +107,14 @@ describe('R7: a variant is its own exercise', () => {
     expect(resolveName('Goblet held Bulgarian split squat', index)).toEqual({ status: 'none', variantOf: ['bulgarian'] });
     expect(resolveName('Zercher Bulgarian split squat', index)).toEqual({ status: 'none', variantOf: ['bulgarian'] });
     expect(resolveName('SL Calf Raise Pinch', index)).toEqual({ status: 'none', variantOf: ['calf-a', 'calf-b'] });
+  });
+
+  it('reads words in any script, so a name that adds one does not resolve', () => {
+    expect(resolveName('Bench press ногами', index)).toEqual({ status: 'none', variantOf: ['bench'] });
+    const lib = indexLibrary([entry('zhim', 'Жим лёжа')]);
+    expect(resolveName('жим лежа', lib)).toMatchObject({ status: 'resolved', definitionId: 'zhim' });
+    expect(sameWordsKey('Жим')).not.toBe(sameWordsKey('Присед'));
+    expect(sameWordsKey('!!')).not.toBe(sameWordsKey('??'));
   });
 
   it('reaches nothing for a name with no entry near it', () => {

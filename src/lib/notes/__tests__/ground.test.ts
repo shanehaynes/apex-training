@@ -66,6 +66,38 @@ describe('R5: code reads every number from the note', () => {
     ]);
     expect(result.issues).toHaveLength(2);
     expect(sets(result)).toEqual(['185@5']);
+    expect(reasons(result, 1)).toEqual(['ambiguous']);
+  });
+
+  it('rejects a number that is part of something longer', () => {
+    const history = [...BENCH, ...PUSHUPS, past('pullups', '2026-12-01', { weight: 'BW+45', reps: '8' })];
+    const cases: [string, string[]][] = [
+      ['Pull ups BW+25 x 5', ['n:Pull ups', 'w:25', 'r:5']],
+      ['Pull ups BW+25 x 5', ['n:Pull ups', 'w:BW+25', 'r:5']],
+      ['Bench press 70% x 5', ['n:Bench press', 'w:70', 'r:5']],
+      ['Bench press 182.5 x 5', ['n:Bench press', 'w:182', 'r:5']],
+      ['Push ups 5k', ['n:Push ups', 'r:5']],
+      ['Push ups V5', ['n:Push ups', 'r:5']],
+      ['Push ups 20m', ['n:Push ups', 'r:20']],
+      ['Push ups 3 min', ['n:Push ups', 'r:3']],
+      ['Push ups 8-10', ['n:Push ups', 'r:8']],
+      ['Push ups 20 lb', ['n:Push ups', 'r:20']],
+      ['Deadhang 3 minimum', ['n:Deadhang', 'd:3 minimum']],
+      ['Deadhang 2:30', ['n:Deadhang', 'r:30']],
+    ];
+    for (const [note, pieces] of cases) {
+      const result = ground(note, [L(1, ...pieces)], { history, weightContext: { unit: 'lb', bodyWeightLb: 180 } });
+      expect(reasons(result, 1), `${note} as ${pieces.join(' ')}`).toContain('rejected');
+      expect(result.writes.sets).toEqual([]);
+    }
+  });
+
+  it('rejects a position with no known role, and survives a malformed one', () => {
+    const odd = [{ line: 0, name, parts: [{ role: 'mass', span: at('185') }, { role: 'reps', span: at('5', 15) }] }] as unknown as LinePositions[];
+    expect(reasons(run(odd), 1)).toContain('rejected');
+    const broken = [{ line: 0, name, parts: [null] }] as unknown as LinePositions[];
+    expect(reasons(run(broken), 1)).toContain('rejected');
+    expect(() => groundNote({ note, positions: null as unknown as LinePositions[], library: LIBRARY })).not.toThrow();
   });
 });
 
@@ -125,8 +157,8 @@ describe('R6: shorthand, expanded in code', () => {
   });
 
   it('keeps a unit the position left out with its number', () => {
-    const result = ground('Deadhang 3 min, 90s, 2 minutes', [L(1, 'n:Deadhang', 'd:3', 'd:90', 'd:2')], { history: HANG });
-    expect(sets(result)).toEqual(['[3 min]', '[90s]', '[2 minutes]']);
+    const result = ground('Deadhang 3 min, 90s, 2 minutes, 1 m', [L(1, 'n:Deadhang', 'd:3', 'd:90', 'd:2', 'd:1')], { history: HANG });
+    expect(sets(result)).toEqual(['[3 min]', '[90s]', '[2 minutes]', '[1 m]']);
     const weighted = ground('Bench Press 100kg x 5', [L(1, 'n:Bench Press', 'w:100', 'r:5')], { history: BENCH });
     expect(sets(weighted)).toEqual(['100kg@5']);
   });
@@ -285,13 +317,43 @@ describe('R11: each flag rule, tripped and not', () => {
 
   it('a weight on an exercise logged by reps alone', () => {
     const tripped = ground('Pushups: 20 x 3', [L(1, 'n:Pushups', 'w:20', 'r:3')], { history: PUSHUPS });
-    expect(tripped.lines[0].flags).toEqual([{ reason: 'role-not-logged', detail: 'weight' }]);
+    expect(tripped.lines[0].flags).toEqual([{ reason: 'role-not-logged', detail: 'weight' }, { reason: 'no-history', detail: 'first set by weight and reps' }]);
+    expect(tripped.writes.sets).toEqual([]);
     const clear = ground('Pushups: 20 x 3', [L(1, 'n:Pushups', 'r:20', 's:3')], { history: PUSHUPS });
     expect(clear.lines[0].flags).toEqual([]);
     // The library says the entry takes a weight, though no set has yet.
     const library = LIBRARY.map(e => (e.id === 'pushups' ? { ...e, logFields: ['weight' as const] } : e));
     const declared = ground('Pushups: 20 x 3', [L(1, 'n:Pushups', 'w:20', 'r:3')], { history: PUSHUPS, library });
-    expect(reasons(declared, 1)).not.toContain('role-not-logged');
+    // Still held: it would be the first weighted set, and set that measure's baseline.
+    expect(declared.lines[0].flags).toEqual([{ reason: 'no-history', detail: 'first set by weight and reps' }]);
+    expect(declared.writes.sets).toEqual([]);
+  });
+
+  it('the first set by a measure the exercise has never been logged in', () => {
+    const library = LIBRARY.map(e => (e.id === 'pullups' ? { ...e, logFields: ['weight' as const, 'reps' as const, 'duration' as const] } : e));
+    const history = [past('pullups', '2026-12-01', { reps: '8' })];
+    const weighted = ground('Pull ups 100 x 5', [L(1, 'n:Pull ups', 'w:100', 'r:5')], { history, library });
+    expect(reasons(weighted, 1)).toEqual(['no-history']);
+    const timed = ground('Pull ups 0:30', [L(1, 'n:Pull ups', 'd:0:30')], { history, library });
+    expect(reasons(timed, 1)).toEqual(['no-history', 'unlike-last-session']);
+    expect(reasons(ground('Pull ups 7', [L(1, 'n:Pull ups', 'r:7')], { history, library }), 1)).toEqual([]);
+  });
+
+  it('a score on a held line is held with it', () => {
+    const orphan = ground('Bench press 185x5\nTime 12:30 7', [L(1, 'n:Bench press', 'w:185', 'r:5'), L(2, 't:12:30')], { history: BENCH });
+    expect(reasons(orphan, 2)).toEqual(['orphan-number']);
+    expect(orphan.score).toMatchObject({ timeSeconds: 750 });
+    expect(orphan.writes.score).toBeNull();
+    const unsure = ground('Time 12:30', [{ ...L(1, 't:12:30'), ambiguous: true }]);
+    expect(unsure.writes.score).toBeNull();
+    expect(ground('Time 12:30', [L(1, 't:12:30')]).writes.score).toMatchObject({ timeSeconds: 750 });
+  });
+
+  it('a line the model read twice', () => {
+    const { positions } = locatePositions('Bench press 185x5', [L(1, 'n:Bench press', 'w:185', 'r:5'), L(1, 'n:Bench press', 'r:185', 's:5')]);
+    const result = groundNote({ note: 'Bench press 185x5', positions, library: LIBRARY, history: BENCH });
+    expect(result.lines[0].flags).toEqual([{ reason: 'ambiguous', detail: 'the line was read twice' }]);
+    expect(result.writes.sets).toEqual([]);
   });
 
   it('a set that would be a record', () => {
@@ -322,11 +384,19 @@ describe('R11: each flag rule, tripped and not', () => {
   it('a reading unlike the last session (open question 11)', () => {
     // "15 x 5" read as 15 reps for 5 sets, on an exercise last logged with a weight.
     const noWeight = ground('Single leg RDL 15 x 5', [L(1, 'n:Single leg RDL', 'r:15', 's:5')], { history: RDL });
-    expect(noWeight.lines[0].flags).toEqual([{ reason: 'unlike-last-session', detail: 'no weight' }]);
+    expect(noWeight.lines[0].flags).toEqual([{ reason: 'no-history', detail: 'first set by reps' }, { reason: 'unlike-last-session', detail: 'no weight' }]);
     expect(reasons(ground('Single leg RDL 15 x 5', [L(1, 'n:Single leg RDL', 'w:15', 'r:5')], { history: RDL }), 1)).toEqual([]);
     // Weight and reps the wrong way round.
     const swapped = ground('Bench press 5 x 185', [L(1, 'n:Bench press', 'w:5', 'r:185')], { history: BENCH });
     expect(swapped.lines[0].flags).toEqual([{ reason: 'unlike-last-session', detail: 'weight and reps read closer swapped' }]);
+    // The same in kilograms: both readings are compared in the athlete's unit.
+    const kg = { unit: 'kg' as const, bodyWeightLb: null };
+    const kgHistory = [past('bench', '2026-10-01', { weight: '60 kg', reps: '5' }), past('bench', '2026-12-01', { weight: '10 kg', reps: '20' })];
+    expect(reasons(ground('Bench press 20 x 10', [L(1, 'n:Bench press', 'w:20', 'r:10')], { history: kgHistory, weightContext: kg }), 1)).toEqual(['unlike-last-session']);
+    expect(reasons(ground('Bench press 10 x 20', [L(1, 'n:Bench press', 'w:10', 'r:20')], { history: kgHistory, weightContext: kg }), 1)).toEqual([]);
+    // A last-session row with no reps does not switch the rule off.
+    const partial = [...BENCH, past('bench', '2026-12-01', { weight: '200 lb' })];
+    expect(reasons(ground('Bench press 5 x 200', [L(1, 'n:Bench press', 'w:5', 'r:200')], { history: partial }), 1)).toEqual(['unlike-last-session']);
     // Only the latest session is compared: an older bodyweight day does not excuse a missing weight.
     const mixed = [...RDL, past('sl-rdl', '2026-11-01', { reps: '12' })];
     expect(reasons(ground('Single leg RDL 15 x 5', [L(1, 'n:Single leg RDL', 'r:15', 's:5')], { history: mixed }), 1)).toEqual(['record', 'unlike-last-session']);
@@ -343,6 +413,10 @@ describe('R11: each flag rule, tripped and not', () => {
     const missed = ground(note, [L(1, 'n:Push ups', 'r:20', 's:3'), L(2, 'r:5', 's:3')], { history: PUSHUPS });
     expect(reasons(missed, 2)).toEqual(['rejected', 'orphan-number']);
     expect(missed.writes.sets.map(s => s.line)).toEqual([0, 0, 0]);
+    // Calling the missed name a comment does not hide it.
+    const hidden = ground('Bench press 185x5\nPush ups 185x5', [L(1, 'n:Bench press', 'w:185', 'r:5'), L(2, 'c:Push ups', 'w:185', 'r:5')], { history: BENCH });
+    expect(reasons(hidden, 2)).toContain('rejected');
+    expect(hidden.writes.sets).toHaveLength(1);
     // Numbers first, words after: a set line under the exercise above.
     const under = ground('Push ups\n20 for 3 easy', [L(1, 'n:Push ups'), L(2, 'r:20', 's:3')], { history: PUSHUPS });
     expect(under.lines[1].flags).toEqual([]);
@@ -432,6 +506,13 @@ describe('R36: how many sets?', () => {
       L(7, 't:31:10'),
     ], { history });
     expect(marked(result)).toEqual([]);
+  });
+
+  it('counts a set count the note states on a line that was not read', () => {
+    const rejected = ground('Bench press 185x5, 5 for 3\n\nPush ups 20', [L(1, 'n:Bench press', 'w:185', 'r:5', 'r:5', 's:3'), L(3, 'n:Push ups', 'r:20')], { history });
+    expect(reasons(rejected, 1)).toContain('rejected');
+    expect(marked(rejected)).toEqual([3]);
+    expect(marked(ground('20 for 3\n\nPush ups 20', [L(1, 'r:20', 's:3'), L(3, 'n:Push ups', 'r:20')], { history }))).toEqual([3]);
   });
 
   it('is ended by a convention the line was read with', () => {

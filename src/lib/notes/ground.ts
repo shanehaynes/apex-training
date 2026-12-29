@@ -39,9 +39,12 @@ export const MAX_SETS_PER_LINE = 100;
 /** Marks between numbers that carry no meaning of their own. A closed list (R8). */
 const NOTATION_WORDS = new Set(['x', 'for', 'at', 'of', 'by', 'sets', 'set', 'reps', 'rep', 'times']);
 
-const DURATION_UNIT = /^(?:\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)(?![\p{L}\p{N}])|[smh](?![\p{L}\p{N}]))/iu;
+const DURATION_UNIT = /^\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|[smh])(?![\p{L}\p{N}])/iu;
+/** A duration whole: a colon time, or a number with one unit of time or none (seconds). */
+const DURATION = /^(?:\d+:\d{1,2}(?::\d{1,2})?|\d+(?:\.\d+)?\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|[smh])?)$/i;
 const WEIGHT_UNIT = /^\s*(?:(?:lbs?|pounds?|kgs?|kilos?|kilograms?)(?![\p{L}\p{N}])|#)/iu;
 const BARE_NUMBER = /^\d+(?:[.,]\d+)?$/;
+const KNOWN_ROLES = new Set<string>(['weight', 'reps', 'duration', 'sets', 'score_time', 'score_rounds', 'score_reps', 'comment']);
 
 function quote(note: string, span: Span): Quote {
   return { text: note.slice(span.start, span.end), span };
@@ -65,16 +68,48 @@ function numberProblem(role: NumberRole, text: string, ctx: WeightContext): stri
     case 'sets':
       return /^\d{1,2}$/.test(text) && Number(text) >= 1 ? null : `"${text}" is not a set count`;
     case 'duration':
-      return canonicalDurationText(text) !== null ? null : `"${text}" is not a duration`;
+      return DURATION.test(text) && canonicalDurationText(text) !== null ? null : `"${text}" is not a duration`;
     case 'score_time': {
-      const seconds = /[:\p{L}]/u.test(text) && canonicalDurationText(text) !== null ? parseDurationSeconds(text) : null;
+      const seconds = /[:\p{L}]/u.test(text) && DURATION.test(text) && canonicalDurationText(text) !== null ? parseDurationSeconds(text) : null;
       return seconds !== null && Number.isInteger(seconds) ? null : `"${text}" is not a time`;
     }
     case 'score_rounds':
       return /^\d{1,4}$/.test(text) ? null : `"${text}" is not a round count`;
     case 'score_reps':
       return /^\d{1,5}$/.test(text) ? null : `"${text}" is not a rep count`;
+    default:
+      return 'a position has no known role';
   }
+}
+
+/**
+ * Why a number is not whole where it stands, or null when it is. "25" in
+ * "BW+25", "70" in "70%", "5" in "5k" or "2.5", and "3" in "3 min" read as
+ * anything but a duration are parts of something else (R5).
+ */
+function gluedProblem(note: string, role: NumberRole, span: Span, line: NoteLine): string | null {
+  const text = note.slice(span.start, span.end);
+  const before = span.start > line.span.start ? note[span.start - 1] : '';
+  const before2 = span.start - 1 > line.span.start ? note[span.start - 2] : '';
+  const after = span.end < line.span.end ? note[span.end] : '';
+  const after2 = span.end + 1 < line.span.end ? note[span.end + 1] : '';
+  const letter = (c: string) => /[\p{L}\p{N}]/u.test(c);
+  const beforeOk =
+    before === '' || /\s/.test(before) || '(/,[@×*'.includes(before) ||
+    (before === ':' && !/\d/.test(before2)) ||
+    (/x/i.test(before) && !/\p{L}/u.test(before2));
+  const afterOk =
+    after === '' || /\s/.test(after) || ')/]@;×*'.includes(after) ||
+    (after === ',' ) ||
+    ((after === '.' || after === ':') && !/\d/.test(after2)) ||
+    (/x/i.test(after) && !/\p{L}/u.test(after2)) ||
+    (role === 'weight' && after === 's' && !letter(after2));
+  if (!beforeOk || !afterOk) return `"${text}" is part of something longer`;
+  const rest = note.slice(span.end, line.span.end);
+  const timed = role === 'duration' || role === 'score_time';
+  if (!timed && /^\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)(?![\p{L}\p{N}])/iu.test(rest)) return `"${text}" has a unit of time beside it`;
+  if (role !== 'weight' && WEIGHT_UNIT.test(rest)) return `"${text}" has a unit of weight beside it`;
+  return null;
 }
 
 interface Claim {
@@ -157,7 +192,8 @@ function readLine(
 
   // Bounds, then overlap, then each number's own characters.
   let claims: Claim[] = [];
-  for (const part of pos?.parts ?? []) {
+  for (const part of Array.isArray(pos?.parts) ? pos.parts : []) {
+    if (!part || !KNOWN_ROLES.has(part.role)) { reject('a position has no known role'); continue; }
     if (!validSpan(part.span, line)) { reject('a position is outside the line'); continue; }
     const span = trimSpan(note, part.span);
     if (span.start >= span.end) { reject('a position holds no text'); continue; }
@@ -178,7 +214,9 @@ function readLine(
         const m = unit.exec(note.slice(claim.span.end, limit));
         if (m) claim.span = { start: claim.span.start, end: claim.span.end + m[0].length };
       }
-      const problem = numberProblem(claim.role, note.slice(claim.span.start, claim.span.end), ctx);
+      const problem =
+        numberProblem(claim.role, note.slice(claim.span.start, claim.span.end), ctx) ??
+        gluedProblem(note, claim.role, claim.span, line);
       if (problem) reject(problem);
     });
   }
@@ -254,7 +292,10 @@ function readLine(
   for (const claim of claims) {
     if (claim.span.start > cursor) residue(cursor, claim.span.start);
     cursor = claim.span.end;
-    if (claim.role === 'comment') notes.push(quote(note, claim.span));
+    if (claim.role === 'comment') {
+      notes.push(quote(note, claim.span));
+      firstWordAt = firstWordAt === null ? claim.span.start : Math.min(firstWordAt, claim.span.start);
+    }
     paint.push({ kind: claim.role === 'name' ? 'name' : claim.role === 'comment' ? 'note' : 'number', span: claim.span });
   }
   if (cursor < line.span.end) residue(cursor, line.span.end);
@@ -366,13 +407,21 @@ function historyFlags(sets: readonly GroundedSet[], history: ExerciseHistory, ct
     }
   }
 
-  const isRecord = sets.some(s => {
+  // A set measured in a way no earlier set was is a first, as every set of
+  // an exercise with no history is: it would set that measure's baseline.
+  let isRecord = false;
+  const firsts = new Set<string>();
+  for (const s of sets) {
     const set = classifySet(s.weight?.text ?? null, s.reps?.text ?? null, s.duration?.text ?? null, ctx);
-    if (set?.kind === 'oneRM') return history.best.oneRM !== undefined && set.oneRM > history.best.oneRM;
-    if (set?.kind === 'duration') return history.best.duration !== undefined && set.seconds > history.best.duration;
-    if (set?.kind === 'reps') return history.best.reps !== undefined && set.reps > history.best.reps;
-    return false;
-  });
+    if (!set) continue;
+    const [kind, value] = set.kind === 'oneRM' ? ['oneRM', set.oneRM] as const
+      : set.kind === 'duration' ? ['duration', set.seconds] as const
+      : ['reps', set.reps] as const;
+    const best = history.best[kind];
+    if (best === undefined) firsts.add(kind === 'oneRM' ? 'weight and reps' : kind);
+    else if (value > best) isRecord = true;
+  }
+  for (const kind of firsts) flags.push({ reason: 'no-history', detail: `first set by ${kind}` });
   if (isRecord) flags.push({ reason: 'record' });
 
   // Open question 11, as built: a role every set of the last session had and
@@ -386,13 +435,18 @@ function historyFlags(sets: readonly GroundedSet[], history: ExerciseHistory, ct
   const lastPairs = history.last
     .map(r => ({ w: parseWeight(r.actual_weight, ctx)?.lb ?? 0, r: parseLeadingNumber(r.actual_reps) ?? 0 }))
     .filter(p => p.w > 0 && p.r >= 1);
-  if (lastPairs.length === history.last.length) {
+  if (lastPairs.length) {
     const distance = (w: number, r: number) =>
       Math.min(...lastPairs.map(p => Math.abs(Math.log(w / p.w)) + Math.abs(Math.log(r / p.r))));
     const swapped = sets.some(s => {
-      const w = s.weight ? parseWeight(s.weight.text, ctx)?.lb ?? 0 : 0;
-      const r = s.reps ? Number(s.reps.text) : 0;
-      return w > 0 && r >= 1 && distance(r, w) < distance(w, r);
+      if (!s.weight || !s.reps) return false;
+      const w = parseWeight(s.weight.text, ctx)?.lb ?? 0;
+      const r = Number(s.reps.text);
+      // The other reading: the number typed as reps is the weight, in the
+      // athlete's unit, and the number typed as the weight is the reps.
+      const otherW = parseWeight(s.reps.text, ctx)?.lb ?? 0;
+      const otherR = parseLeadingNumber(s.weight.text) ?? 0;
+      return w > 0 && r >= 1 && otherW > 0 && otherR >= 1 && distance(otherW, otherR) < distance(w, r);
     });
     if (swapped) flags.push({ reason: 'unlike-last-session', detail: 'weight and reps read closer swapped' });
   }
@@ -434,11 +488,13 @@ export function groundNote(input: GroundInput): GroundedNote {
   const issues: string[] = [];
 
   const positions = new Map<number, LinePositions>();
-  for (const pos of input.positions) {
+  const readTwice = new Set<number>();
+  for (const pos of Array.isArray(input.positions) ? input.positions : []) {
     if (!pos || !Number.isInteger(pos.line) || !lines[pos.line] || !Array.isArray(pos.parts)) {
       issues.push('positions for a line that is not in the note');
     } else if (positions.has(pos.line)) {
-      issues.push(`line ${pos.line + 1} was read twice; the first reading stands`);
+      issues.push(`line ${pos.line + 1} was read twice; the line is held`);
+      readTwice.add(pos.line);
     } else {
       positions.set(pos.line, pos);
     }
@@ -455,6 +511,7 @@ export function groundNote(input: GroundInput): GroundedNote {
   const exercises = new Map<string, GroundedExercise>();
   const statesCount = new Map<number, boolean>();
   let score: GroundedScore | null = null;
+  let scoreLine = -1;
 
   for (const group of groups) {
     let current: { key: string; match: NameMatch; typedName: string; proposed?: string } | null = null;
@@ -469,6 +526,7 @@ export function groundNote(input: GroundInput): GroundedNote {
       let read = readLine(note, line, pos, ctx);
       // A line with no name sits under the exercise above it. If it has sets
       // and opens with words, those words may be a name the model missed.
+      // A comment counts as words: calling a missed name a comment does not hide it.
       if (!read.name && current && read.sets.length && read.firstWordAt !== null && read.firstWordAt < (read.firstNumberAt ?? 0)) {
         read = readLine(note, line, pos, ctx, 'the text before the numbers was not read as a name');
       }
@@ -483,11 +541,13 @@ export function groundNote(input: GroundInput): GroundedNote {
       result.sets = read.sets;
       result.counts = read.counts;
       result.notes = read.notes;
-      statesCount.set(line.index, read.counts.length > 0);
+      // R36 asks whether the note states a count, read or not.
+      statesCount.set(line.index, Array.isArray(pos?.parts) && pos.parts.some(p => p?.role === 'sets'));
 
       if (read.rejected) result.flags.push({ reason: 'rejected', detail: read.rejected });
       if (read.orphans.length) result.flags.push({ reason: 'orphan-number', detail: read.orphans.map(o => o.text).join(', ') });
       if (pos?.ambiguous) result.flags.push({ reason: 'ambiguous' });
+      if (readTwice.has(line.index)) result.flags.push({ reason: 'ambiguous', detail: 'the line was read twice' });
       if (pos?.conventionId && conventions.has(pos.conventionId) && !read.rejected) result.conventionId = pos.conventionId;
       if (read.counts.length > 1 && !result.conventionId && !pos?.ambiguous) {
         result.flags.push({ reason: 'ambiguous', detail: 'two set counts and no convention' });
@@ -495,7 +555,7 @@ export function groundNote(input: GroundInput): GroundedNote {
 
       if (read.score) {
         if (score) result.flags.push({ reason: 'rejected', detail: 'the note already has a score' });
-        else score = read.score;
+        else { score = read.score; scoreLine = line.index; }
       }
 
       if (!current) {
@@ -531,7 +591,7 @@ export function groundNote(input: GroundInput): GroundedNote {
 
   // R36: one set of reps, no count, in a note where another exercise states one.
   const countedBy = new Set<string>();
-  for (const line of out) if (line.exerciseKey && statesCount.get(line.index)) countedBy.add(line.exerciseKey);
+  for (const line of out) if (statesCount.get(line.index)) countedBy.add(line.exerciseKey ?? `line:${line.index}`);
   for (const exercise of exercises.values()) {
     const withSets = exercise.lines.map(i => out[i]).filter(l => l.sets.length > 0);
     if (withSets.length !== 1) continue;
@@ -608,7 +668,8 @@ export function groundNote(input: GroundInput): GroundedNote {
       sets: setWrites,
       exerciseNotes: [...exerciseNotes].map(([definitionId, pieces]) => ({ definitionId, note: pieces.join('; ') })),
       sessionNote: sessionNotes.length ? sessionNotes.join('\n') : null,
-      score,
+      // A score on a held line waits with the rest of the line (R13).
+      score: score && out[scoreLine].flags.length === 0 ? score : null,
     },
     issues,
   };

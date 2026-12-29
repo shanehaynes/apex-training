@@ -346,7 +346,7 @@ This session's, where the requirements left room; each is Shane's to overturn:
 
 ## Session log
 - 2026-12-29 · M2 built: `src/lib/notes/` (`locatePositions`, `groundNote`,
-  `resolveName`, `findHeadings`) and 109 tests, both corpus notes among them.
+  `resolveName`, `findHeadings`) and 118 tests, both corpus notes among them.
   Decided here, each Shane's to overturn: the model quotes text and code
   locates it, instead of the model counting offsets (R5); a closed list of
   marks is notation, every other leftover word is a note (R8); R7 step 2
@@ -362,8 +362,16 @@ This session's, where the requirements left room; each is Shane's to overturn:
   History reaches the library as earlier set rows, and the caller leaves out
   the session's own. Not verified: the library against Shane's real 101-entry
   library (the tests use the entries the corpus tables name); whether a model
-  quotes pieces reliably in order (M3's eval); `locatePositions` on a note of
-  20,000 characters for speed.
+  quotes pieces reliably in order (M3's eval). The `reviewer` agent's
+  findings held a score with its line, flagged the first set by a new
+  measure, rejected a number glued to other text (so `BW+25` is held, not
+  read), counted a comment as words before the numbers, fixed the swap rule
+  under kg, and closed three name cases ("the ring", a digit as a typo, words
+  in other scripts). Its not-checked list, carried forward: whether the PR
+  code's name-keyed history and this library's entry-keyed history can
+  disagree for renamed rows (M3's caller decides what rows it passes);
+  climbing rows, cardio and distance, for which there is no role; the
+  partition beyond the property and corpus cases.
 
 - 2026-12-26 · Shane: a saved, nameable group of lines ("Hip Warmup") that a
   later note can call up; then, that it should fill while he types, on a tap.

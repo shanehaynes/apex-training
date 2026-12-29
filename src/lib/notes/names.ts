@@ -10,7 +10,7 @@ const ABBREVIATIONS: Record<string, readonly string[]> = {
   bb: ['barbell'],
   w: ['with'],
 };
-const FILLER = new Set(['with', 'and', 'the', 'a', 'an', 'of']);
+const FILLER = new Set(['with', 'and', 'the', 'of']);
 
 function singular(word: string): string {
   if (word.length < 3 || !word.endsWith('s') || word.endsWith('ss')) return word;
@@ -20,8 +20,8 @@ function singular(word: string): string {
 
 /**
  * A name as the words step 1 compares: lowercased, accents and apostrophes
- * dropped, split on everything that is not a letter or digit, abbreviations
- * expanded, filler dropped, plurals folded.
+ * dropped, split on everything that is not a letter or digit in any script,
+ * abbreviations expanded, filler dropped, plurals folded.
  */
 export function nameWords(name: string): string[] {
   const plain = name
@@ -30,7 +30,7 @@ export function nameWords(name: string): string[] {
     .replace(/['’‘]/g, '')
     .toLowerCase();
   const out: string[] = [];
-  for (const raw of plain.split(/[^a-z0-9]+/)) {
+  for (const raw of plain.split(/[^\p{L}\p{N}]+/u)) {
     if (!raw) continue;
     for (const word of ABBREVIATIONS[raw] ?? [raw]) {
       if (!FILLER.has(word)) out.push(singular(word));
@@ -58,9 +58,9 @@ function keyOf(name: string): NameKey {
   return { words, sorted: [...words].sort().join(' '), joined: words.join(''), written: writtenWordCount(name) };
 }
 
-/** The key two names share when step 1 calls them the same name. Empty when the name has no words. */
+/** The key two names share when step 1 calls them the same name. A name with no words keeps its own text. */
 export function sameWordsKey(name: string): string {
-  return keyOf(name).sorted;
+  return keyOf(name).sorted || name.trim().toLowerCase();
 }
 
 /** Whether two names are the same by R7 step 1. */
@@ -83,7 +83,7 @@ export function oneLetterOff(a: string, b: string): boolean {
 
 function stepTwo(typed: NameKey, entry: NameKey): boolean {
   // A name typed as one word against the entry's words run together.
-  if (typed.words.length === 1 && typed.joined.length >= 5 && oneLetterOff(typed.joined, entry.joined)) return true;
+  if (typed.words.length === 1 && typed.joined.length >= 5 && !/\d/.test(typed.joined + entry.joined) && oneLetterOff(typed.joined, entry.joined)) return true;
   if (typed.words.length !== entry.words.length) return false;
   // Pair off the words both hold; exactly one typed word may be left, of five
   // letters or more, one letter from the one entry word left.
@@ -94,13 +94,17 @@ function stepTwo(typed: NameKey, entry: NameKey): boolean {
     if (at >= 0) left.splice(at, 1);
     else unmatched.push(word);
   }
-  return unmatched.length === 1 && unmatched[0].length >= 5 && oneLetterOff(unmatched[0], left[0]);
+  // A digit is never a mistyped letter: "Row 1000m" is not "Row 2000m".
+  return unmatched.length === 1 && unmatched[0].length >= 5 && !/\d/.test(unmatched[0] + left[0]) && oneLetterOff(unmatched[0], left[0]);
 }
 
 function stepThree(typed: NameKey, entry: NameKey): boolean {
-  if (typed.written < 2 || entry.written > typed.written + 1) return false;
+  // Two words as written, and two different words once filler is dropped:
+  // "the ring" and "press w" are one word each.
+  const distinct = new Set(typed.words).size;
+  if (typed.written < 2 || distinct < 2 || entry.written > typed.written + 1) return false;
   const held = new Set(entry.words);
-  return typed.words.every(w => held.has(w)) && new Set(typed.words).size < held.size;
+  return typed.words.every(w => held.has(w)) && distinct < held.size;
 }
 
 interface IndexedEntry {

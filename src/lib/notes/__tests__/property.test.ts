@@ -30,6 +30,24 @@ const ROLES: PartRole[] = ['weight', 'reps', 'duration', 'sets', 'score_time', '
 
 function randomNote(next: () => number): string {
   const pick = <T,>(list: readonly T[]) => list[Math.floor(next() * list.length)];
+  const n = () => String(1 + Math.floor(next() * 200));
+  // Half the notes are lines of the shapes people type, with junk among them.
+  if (next() < 0.5) {
+    return Array.from({ length: 1 + Math.floor(next() * 8) }, () => {
+      const name = pick(['Push ups', 'Bench press', 'Ring dips', 'Single leg RDL', 'Deadhang', 'Star jumps', 'Singe leg RDL']);
+      return pick([
+        () => `${name} ${n()}x${n()}`,
+        () => `${name} ${n()} x ${n()} x ${n()}`,
+        () => `${name}: ${n()} for ${n()}`,
+        () => `${name} ${n()}/${n()}/${n()} x ${n()}`,
+        () => `${name} ${n()}x${n()}, ${n()}, ${n()} (felt heavy)`,
+        () => `${name} ${n()}:30`,
+        () => `${n()}x${n()}`,
+        () => '',
+        () => pick(FRAGMENTS) + pick(FRAGMENTS),
+      ])();
+    }).join('\n');
+  }
   return Array.from({ length: Math.floor(next() * 40) }, () => pick(FRAGMENTS)).join('');
 }
 
@@ -74,13 +92,14 @@ function randomPositions(note: string, next: () => number): LinePositions[] {
   });
 }
 
-const HISTORY = [
-  past('pushups', '2026-12-01', { reps: '500' }),
-  past('bench', '2026-12-01', { weight: '900 lb', reps: '5' }),
-  past('ring-dips', '2026-12-01', { weight: '900 lb', reps: '500', duration: '10:00:00' }),
-  past('sl-rdl', '2026-12-01', { weight: '900 lb', reps: '500' }),
-  past('deadhang', '2026-12-01', { duration: '10:00:00' }),
-];
+// Every entry has been logged every way, far above anything a note here
+// holds, so sets are written unless the reading itself is held.
+const HISTORY = LIBRARY.flatMap(e => [
+  past(e.id, '2026-12-01', { weight: '9000 lb', reps: '5' }),
+  past(e.id, '2026-12-01', { reps: '5000' }),
+  past(e.id, '2026-12-01', { duration: '10:00:00' }),
+]);
+const KG = { unit: 'kg' as const, bodyWeightLb: null };
 
 function quotes(result: GroundedNote): Quote[] {
   const out: Quote[] = [];
@@ -98,7 +117,7 @@ function quotes(result: GroundedNote): Quote[] {
   return out;
 }
 
-function check(note: string, result: GroundedNote) {
+function check(note: string, result: GroundedNote, ctx = DEFAULT_WEIGHT_CONTEXT) {
   // Every quote is the note at its position.
   for (const q of quotes(result)) {
     expect(q.span.start).toBeGreaterThanOrEqual(0);
@@ -123,10 +142,11 @@ function check(note: string, result: GroundedNote) {
   for (const write of result.writes.sets) {
     const line = result.lines[write.line];
     expect(line.flags).toEqual([]);
+    expect(line.sets).toContain(write.source);
     expect(line.match).toMatchObject({ status: 'resolved', definitionId: write.definitionId });
     expect(write.actualReps).toBe(write.source.reps?.text ?? null);
     expect(write.actualDuration).toBe(write.source.duration?.text ?? null);
-    expect(write.actualWeight).toBe(write.source.weight ? withExplicitUnit(write.source.weight.text, DEFAULT_WEIGHT_CONTEXT) : null);
+    expect(write.actualWeight).toBe(write.source.weight ? withExplicitUnit(write.source.weight.text, ctx) : null);
     if (write.source.weight) expect(write.actualWeight!.startsWith(write.source.weight.text.trim())).toBe(true);
   }
   if (result.score?.type === 'amrap') {
@@ -159,8 +179,10 @@ describe('grounding, for any note and any positions', () => {
       const positions = randomPositions(note, next);
       let result: GroundedNote;
       try {
-        result = groundNote({ note, positions, library: LIBRARY, history: HISTORY, routineNames: ['Hip Warmup'], conventionIds: ['c1'] });
-        check(note, result);
+        const weightContext = seed % 3 === 0 ? KG : DEFAULT_WEIGHT_CONTEXT;
+        result = groundNote({ note, positions, library: LIBRARY, history: HISTORY, routineNames: ['Hip Warmup'], conventionIds: ['c1'], weightContext });
+        check(note, result, weightContext);
+        if (result.writes.score) expect(result.lines.some(l => l.flags.length === 0 && l.kind !== 'blank')).toBe(true);
       } catch (error) {
         throw new Error(`seed ${seed}, note ${JSON.stringify(note)}: ${(error as Error).message}`, { cause: error });
       }
@@ -169,38 +191,58 @@ describe('grounding, for any note and any positions', () => {
 
   it('writes sets for some of them, so the property is not vacuous', () => {
     let written = 0;
+    let weighted = 0;
     let held = 0;
+    let rejected = 0;
     for (let seed = 1; seed <= 1500; seed++) {
       const next = rng(seed);
       const note = randomNote(next);
       const result = groundNote({ note, positions: randomPositions(note, next), library: LIBRARY, history: HISTORY });
       written += result.writes.sets.length;
+      weighted += result.writes.sets.filter(w => w.actualWeight && w.actualReps).length;
       held += result.lines.filter(l => l.flags.length).length;
+      rejected += result.lines.filter(l => l.flags.some(f => f.reason === 'rejected')).length;
     }
-    expect(written).toBeGreaterThan(20);
+    expect(written).toBeGreaterThan(100);
+    expect(weighted).toBeGreaterThan(20);
     expect(held).toBeGreaterThan(200);
+    expect(rejected).toBeGreaterThan(200);
   });
 
   it('holds for quotes too: whatever the model quotes, located positions are the note’s own text', () => {
-    for (let seed = 1; seed <= 500; seed++) {
+    let sets = 0;
+    let written = 0;
+    let refused = 0;
+    for (let seed = 1; seed <= 800; seed++) {
       const next = rng(seed);
       const pick = <T,>(list: readonly T[]) => list[Math.floor(next() * list.length)];
       const note = randomNote(next);
-      const lineCount = note.split('\n').length;
-      const model = Array.from({ length: lineCount }, (_, i) => ({
-        line: next() < 0.9 ? i + 1 : Math.floor(next() * 50) - 5,
-        pieces: Array.from({ length: Math.floor(next() * 5) }, () => ({
-          role: pick(['name', ...ROLES, 'mass']),
-          text: next() < 0.8 ? pick(FRAGMENTS).trim() : String(Math.floor(next() * 300)),
-        })),
-      }));
+      // Quotes of the line's own tokens in order, as a model would give them;
+      // now and then a quote of the model's own invention, or out of order.
+      const model = note.split('\n').map((text, i) => {
+        const pieces: { role: string; text: string }[] = [];
+        const name = /^\s*(\p{L}[\p{L} ]*\p{L})/u.exec(text);
+        if (name) pieces.push({ role: 'name', text: name[1] });
+        for (const m of text.slice(name?.[0].length ?? 0).matchAll(/\d+(?::\d+)?/g)) {
+          pieces.push({ role: pick(['weight', 'reps', 'reps', 'sets', 'duration']), text: next() < 0.9 ? m[0] : String(Math.floor(next() * 300)) });
+        }
+        if (next() < 0.1) pieces.reverse();
+        return { line: next() < 0.95 ? i + 1 : Math.floor(next() * 50) - 5, pieces };
+      });
       const { positions } = locatePositions(note, model);
+      refused += positions.filter(p => p.rejected).length;
       try {
-        check(note, groundNote({ note, positions, library: LIBRARY, history: HISTORY }));
+        const result = groundNote({ note, positions, library: LIBRARY, history: HISTORY });
+        check(note, result);
+        sets += result.lines.reduce((n, l) => n + l.sets.length, 0);
+        written += result.writes.sets.length;
       } catch (error) {
         throw new Error(`seed ${seed}, note ${JSON.stringify(note)}: ${(error as Error).message}`, { cause: error });
       }
     }
+    expect(sets).toBeGreaterThan(200);
+    expect(written).toBeGreaterThan(50);
+    expect(refused).toBeGreaterThan(50);
   });
 
   it('takes any JSON as the model’s answer without throwing', () => {
