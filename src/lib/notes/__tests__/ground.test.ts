@@ -570,3 +570,62 @@ describe('R3: line identity', () => {
     expect(read('Bench press 185x5\nPush ups 20x1')[0]).toBe(ids[0]);
   });
 });
+
+describe('R16: a line the athlete confirmed', () => {
+  const note = 'Bench press 225x5\nZercher thing 5x5\nPush ups 20 30';
+  const lines = [L(1, 'n:Bench press', 'w:225', 'r:5'), L(2, 'n:Zercher thing', 'r:5', 's:5'), L(3, 'n:Push ups', 'r:20')];
+  const rest = { history: [...BENCH, ...PUSHUPS] };
+
+  it('lifts the flags and writes the sets', () => {
+    const held = ground(note, lines, rest);
+    expect(reasons(held, 1)).toEqual(['record']);
+    expect(held.writes.sets).toEqual([]);
+    const result = ground(note, lines, { ...rest, confirmed: [held.lines[0].identity] });
+    expect(result.lines[0].flags).toEqual([]);
+    expect(result.lines[0].lifted?.map(f => f.reason)).toEqual(['record']);
+    expect(result.writes.sets).toMatchObject([{ definitionId: 'bench', actualWeight: '225 lb', actualReps: '5' }]);
+  });
+
+  it('cannot confirm a line with no library entry or no reading', () => {
+    const held = ground(note, lines, rest);
+    const result = ground(note, lines, { ...rest, confirmed: held.lines.map(l => l.identity) });
+    expect(reasons(result, 2)).toEqual(['exercise']);
+    // Line 3 has a number assigned to nothing; confirming it accepts the reading without it.
+    expect(result.lines[2].lifted?.map(f => f.reason)).toEqual(['orphan-number']);
+    const rejected = ground('Bench press 185x5', [L(1, 'n:Bench press', 'w:185', 'r:9')], rest);
+    const again = ground('Bench press 185x5', [L(1, 'n:Bench press', 'w:185', 'r:9')], { ...rest, confirmed: [rejected.lines[0].identity] });
+    expect(reasons(again, 1)).toContain('rejected');
+    expect(again.writes.sets).toEqual([]);
+  });
+
+  it('does not carry to a line whose text changed', () => {
+    const held = ground(note, lines, rest);
+    const edited = note.replace('225x5', '230x5');
+    const result = ground(edited, [L(1, 'n:Bench press', 'w:230', 'r:5'), ...lines.slice(1)], { ...rest, confirmed: [held.lines[0].identity] });
+    expect(reasons(result, 1)).toEqual(['record']);
+  });
+});
+
+describe('R36: the answer to "How many sets?"', () => {
+  const note = 'Bench press 185x5 for 3\n\nPush ups 20';
+  const lines = [L(1, 'n:Bench press', 'w:185', 'r:5', 's:3'), L(2), L(3, 'n:Push ups', 'r:20')];
+  const rest = { history: [...BENCH, ...PUSHUPS] };
+
+  it('writes the typed set as many times as the athlete says', () => {
+    const asked = ground(note, lines, rest);
+    expect(asked.lines[2].howManySets).toBe(true);
+    expect(asked.writes.sets.filter(s => s.definitionId === 'pushups')).toHaveLength(1);
+    const result = ground(note, lines, { ...rest, setCounts: { [asked.lines[2].identity]: 3 } });
+    expect(result.lines[2].howManySets).toBe(false);
+    expect(result.lines[2].answeredSets).toBe(3);
+    expect(result.writes.sets.filter(s => s.definitionId === 'pushups').map(s => [s.setNumber, s.actualReps])).toEqual([[1, '20'], [2, '20'], [3, '20']]);
+  });
+
+  it('ignores an answer that is not 1 to 100, or for a line that was not asked', () => {
+    const asked = ground(note, lines, rest);
+    for (const n of [0, 101, 2.5]) {
+      expect(ground(note, lines, { ...rest, setCounts: { [asked.lines[2].identity]: n } }).lines[2].howManySets).toBe(true);
+    }
+    expect(ground(note, lines, { ...rest, setCounts: { [asked.lines[0].identity]: 5 } }).lines[0].sets).toHaveLength(3);
+  });
+});
