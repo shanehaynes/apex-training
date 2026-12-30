@@ -415,6 +415,35 @@ This session's, where the requirements left room; each is Shane's to overturn:
     carry the note; three existing tests that pin that list, and the one that
     pins the `coach_runs` surfaces, gained the new name. No other existing
     test changed.
+  - After the `reviewer` agent's findings (three critical, all fixed before
+    the PR): a line the athlete did not touch keeps the reading it had, and a
+    second Finish gives only new or changed lines to the model's fresh
+    reading (R3); a respaced line is read afresh and starts unconfirmed. Every
+    store of the reading is conditional on the row's `updated_at`, so two
+    answers that overlap cannot both land; the loser gets `409
+    note-answer-in-flight` and repeats. The reading is stored with what it is
+    about to write before the writes and settled after, so a request that
+    dies between is finished by the next one, with no second model call. A
+    set the note wrote and the athlete then edited in the tracker is the
+    athlete's: the note neither rewrites nor removes it. An emptied blank
+    note takes its workout with it only when the session holds nothing else.
+    History is every session up to the note's own day, never a later one
+    (R11). Choosing an exercise for an unknown name answers the name only: a
+    would-be record on it still waits (R11 over R16); creating the exercise
+    confirms its first sets. A finished note emptied and finished again takes
+    its sets out of the logs with no model call. A failed parse says
+    `key-rejected` or `model-unavailable`, and `coach_runs.error` holds the
+    error's class and status, never the SDK's message.
+  - Left as found, the reviewer's smaller points: an alias or a convention
+    written just before a refused store stays (a repeat can add the
+    convention twice); the 20-convention cap is read then insert; a planned
+    workout's note emptied before Finish leaves its session open.
+  - **For Shane:** the split is a lowered bar, not a detail. As merged on
+    `main`, M3 carried R27 and the corpus was due "before M3 merges";
+    `TECHSTACK.md` says every coach change passes the eval gate. This PR puts
+    a prompt and seven routes on `main` that no eval has scored. Nothing calls
+    them until M4's build, and the plan now forbids calling the feature
+    shipped before M3b. The PR is a draft until Shane says the split stands.
   Not verified: the prompt against a real model (M3b, and the `app-verifier`
   run after merge); a parse reading an athlete's whole set history on each
   Finish at Shane's volume; the routes over HTTP (the handlers are tested
@@ -545,8 +574,9 @@ board has its own session protocol; add the W18 entry there first. Cut the lane
 once M3 has merged. The API is on `main`: `GET` and `PUT /api/notes` (a save
 carries `baseVersion`; the first save of a blank note carries `clientId` and
 `eventDate` and mints the workout; `409 stale-note-version` means keep the text
-on the device as a draft, R28), `POST /api/notes-parse` (answers `parsed`,
-`pending`, `failed` or `discarded`; `402 anthropic-key-missing` with no key),
+on the device as a draft, R28; an answer refused `409 note-answer-in-flight` is
+repeated after re-reading the review), `POST /api/notes-parse` (answers `parsed`,
+`pending`, `failed` with a reason, or `discarded`; `402 anthropic-key-missing` with no key),
 `GET /api/notes-routines` for the chip's cached list. Build in
 `ios/Packages/ApexKit/Sources/ApexFeatures/Note/`, with the note's cache and
 queue types and the routine matcher in `ApexCore`: a plain text view in

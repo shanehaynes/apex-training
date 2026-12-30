@@ -96,6 +96,8 @@ describe.skipIf(!RUN)('note logging against the local stack', () => {
     const { error: defErr } = await admin.from('exercise_definitions').insert([
       { user_id: userId, id: 'itest-bench', canonical_name: 'Bench Press', category: 'strength' },
       { user_id: userId, id: 'itest-pushups', canonical_name: 'Push-Ups', category: 'strength' },
+      { user_id: userId, id: 'itest-row', canonical_name: 'Barbell Row', category: 'strength' },
+      { user_id: userId, id: 'itest-curl', canonical_name: 'Hammer Curl', category: 'strength' },
     ]);
     if (defErr) throw new Error(`definitions seed failed: ${defErr.message}`);
   });
@@ -150,6 +152,28 @@ describe.skipIf(!RUN)('note logging against the local stack', () => {
     expect(results.map(r => r.statusCode)).toEqual([200, 200, 200]);
     expect(fake.create).toHaveBeenCalledTimes(1);
     expect(results.filter(r => (r.body as { status: string }).status === 'parsed' && !(r.body as { replayed?: boolean }).replayed)).toHaveLength(1);
+  });
+
+  it('lands two overlapping answers as one row per line, never a held line in the logs (R13)', async () => {
+    const id = event(5);
+    // Two exercises with no history: each first set waits for the athlete.
+    await put(id, 'Barbell row 135x8\nHammer curl 30x10');
+    answerWith(L(1, 'n:Barbell row', 'w:135', 'r:8'), L(2, 'n:Hammer curl', 'w:30', 'r:10'));
+    await call(notesParse, token, 'POST', { eventId: id, eventDate: DATE });
+    const before = (await setRows(id)).length;
+    const confirm = (line: number) => call(notesResolve, token, 'POST', { eventId: id, eventDate: DATE, line, action: { kind: 'confirm' } });
+    const answers = await Promise.all([confirm(0), confirm(1)]);
+    const refused = answers.flatMap((a, line) => (a.statusCode === 200 ? [] : [{ line, a }]));
+    for (const { a } of refused) expect(a).toMatchObject({ statusCode: 409, body: 'note-answer-in-flight' });
+    expect(refused.length).toBeLessThan(2);
+    // The rows in the logs are exactly the lines no longer held.
+    const review = await call(notesReview, token, 'GET', undefined, { eventId: id, eventDate: DATE });
+    const held = (review.body as { review: { lines: { flags: unknown[] }[] } }).review.lines.filter(l => l.flags.length).length;
+    expect(before).toBe(0);
+    expect(held).toBe(refused.length);
+    expect((await setRows(id)).length).toBe(2 - held);
+    for (const { line } of refused) expect((await confirm(line)).statusCode).toBe(200);
+    expect((await setRows(id)).map(r => r.exercise_name)).toEqual(['Barbell Row', 'Hammer Curl']);
   });
 
   it('holds a routine to its limits in the handler and the database alike (R38)', async () => {

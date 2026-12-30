@@ -96,7 +96,7 @@ describe('Finish through the handler (R4, R10)', () => {
     await put(NOTE);
     const parsed = await call(notesParse, 'POST', { eventId: EVENT, eventDate: DATE });
     expect(parsed).toMatchObject({ status: 200, body: { status: 'failed', reason: 'model-unavailable' } });
-    expect(JSON.stringify([parsed, logged])).not.toContain('SECRET');
+    expect(JSON.stringify([parsed, logged, db.tables])).not.toContain('SECRET');
   });
 
   it('answers 429 past the rate limit, with no model call', async () => {
@@ -127,6 +127,8 @@ describe('request shapes', () => {
   it('refuses what is not a save', async () => {
     expect(await call(notes, 'POST', {})).toMatchObject({ status: 405 });
     expect(await call(notes, 'PUT', { clientId: EVENT, eventDate: 'today', text: 'x', baseVersion: 0 })).toMatchObject({ status: 400 });
+    expect(await call(notes, 'PUT', { clientId: EVENT, eventDate: '2026-13-45', text: 'x', baseVersion: 0 })).toMatchObject({ status: 400 });
+    expect(await call(notesParse, 'POST', { eventId: EVENT, eventDate: '2026-02-30' })).toMatchObject({ status: 400 });
     expect(await call(notes, 'PUT', { clientId: EVENT, eventDate: DATE, text: 5, baseVersion: 0 })).toMatchObject({ status: 400 });
     expect(await call(notes, 'PUT', { clientId: EVENT, eventDate: DATE, text: 'x' })).toMatchObject({ status: 400 });
     expect(await call(notes, 'PUT', { clientId: 'bad id\r\n', eventDate: DATE, text: 'x', baseVersion: 0 })).toMatchObject({ status: 400 });

@@ -32,6 +32,10 @@ import { TIMESTAMP_WINDOW_BODY } from './workoutSessions.js';
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** A real calendar day: `2026-13-45` has the shape and is none. */
+const isDate = (value: unknown): value is string =>
+  typeof value === 'string' && DATE_RE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
+  && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
 const MAX_PAST_MS = 7 * 24 * 3600 * 1000;
 const MAX_FUTURE_MS = 5 * 60 * 1000;
 
@@ -55,7 +59,7 @@ async function enter(req: VercelRequest, res: VercelResponse, bucket: RateLimitB
 /** The session a request names, or null after a 400. */
 function sessionKey(res: VercelResponse, source: { eventId?: unknown; eventDate?: unknown }): { eventId: string; eventDate: string } | null {
   const { eventId, eventDate } = source;
-  if (typeof eventId !== 'string' || !EVENT_ID_PATTERN.test(eventId) || typeof eventDate !== 'string' || !DATE_RE.test(eventDate)) {
+  if (typeof eventId !== 'string' || !EVENT_ID_PATTERN.test(eventId) || !isDate(eventDate)) {
     res.status(400).send('Needs an eventId and a YYYY-MM-DD eventDate');
     return null;
   }
@@ -109,7 +113,7 @@ export async function notes(req: VercelRequest, res: VercelResponse) {
   const ctx = await enter(req, res, 'tracker');
   if (!ctx) return;
   const body = (req.body ?? {}) as Record<string, unknown>;
-  if (typeof body.eventDate !== 'string' || !DATE_RE.test(body.eventDate)) {
+  if (!isDate(body.eventDate)) {
     res.status(400).send('eventDate must be a YYYY-MM-DD date');
     return;
   }
@@ -171,14 +175,14 @@ export async function notesResolve(req: VercelRequest, res: VercelResponse) {
   }
   const body = (req.body ?? {}) as Record<string, unknown>;
   const action = body.action as ResolveAction | undefined;
+  // A stated meaning is one model call on the athlete's key; everything else is a write.
+  const asksModel = action?.kind === 'meaning';
+  const ctx = await enter(req, res, asksModel ? 'noteParse' : 'writes');
+  if (!ctx) return;
   if (!action || typeof action !== 'object' || !ACTION_KINDS.has(action.kind)) {
     res.status(400).send('Unknown action');
     return;
   }
-  // A stated meaning is one model call on the athlete's key; everything else is a write.
-  const asksModel = action.kind === 'meaning';
-  const ctx = await enter(req, res, asksModel ? 'noteParse' : 'writes');
-  if (!ctx) return;
   const key = sessionKey(res, body);
   if (!key) return;
   if (action.kind === 'exercise' && typeof action.definitionId !== 'string') {

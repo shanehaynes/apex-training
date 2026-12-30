@@ -73,6 +73,11 @@ interface ExerciseKey {
 /** What the last reconcile left in the session's tables, so the next one can take it back. */
 interface Written {
   sets: SetKey[];
+  /**
+   * What each set row held when the note wrote it, by set key. A row that no
+   * longer matches was edited in the tracker, and the note leaves it alone.
+   */
+  values?: Record<string, string>;
   notes: ExerciseKey[];
   sessionNote: string | null;
   score: boolean;
@@ -117,6 +122,12 @@ export interface NoteState {
   /** Which tracker exercise each library entry's sets are logged under. */
   exerciseIds: Record<string, string>;
   written: Written;
+  /**
+   * What a reconcile set out to write, stored before its writes and cleared
+   * after them. Still here, a request died between the two: the reading says
+   * more than the logs hold, and the next request finishes the job first.
+   */
+  writing?: Written;
   view: NoteView | null;
 }
 
@@ -142,6 +153,8 @@ export function effectiveStatus(row: Pick<NoteRow, 'parse_status' | 'parse_claim
 }
 
 const charCount = (text: string) => [...text].length;
+/** The first `max` characters, never half of one. */
+const clip = (text: string, max: number) => (text.length <= max ? text : [...text].slice(0, max).join(''));
 
 export async function loadNote(supabase: Admin, userId: string, eventId: string, eventDate: string): Promise<NoteRow | null> {
   const { data, error } = await supabase
@@ -241,16 +254,20 @@ export const STALE_SAVE = 'stale-note-version';
 export async function saveNote(supabase: Admin, userId: string, body: SaveBody): Promise<ServiceResult<SaveOutcome>> {
   const { eventDate, text, baseVersion } = body;
   if (charCount(text) > MAX_NOTE_CHARS) return fail(400, `A note holds at most ${MAX_NOTE_CHARS} characters`);
+  // Postgres text holds no NUL; refused here, not as a failed write.
+  if (text.includes('\u0000')) return fail(400, 'A note cannot hold a NUL character');
   const eventId = body.eventId ?? body.clientId;
   if (!eventId || !EVENT_ID_PATTERN.test(eventId)) return fail(400, 'A save needs an eventId, or a clientId for a blank note');
   const blank = text.trim() === '';
 
   const { data: eventRow, error: eventErr } = await supabase
     .from('workout_events')
-    .select('id')
+    .select('id,date,is_recurring')
     .eq('user_id', userId).eq('id', baseIdOf(eventId))
     .maybeSingle();
   if (eventErr) return fail(500, 'Failed to load event');
+  // A one-off workout has one date; a note for any other is for no session.
+  if (eventRow && !eventRow.is_recurring && eventRow.date !== eventDate) return fail(404, 'No such event on that date');
 
   let minted = false;
   if (!eventRow) {
@@ -280,7 +297,11 @@ export async function saveNote(supabase: Admin, userId: string, body: SaveBody):
       .select('*')
       .maybeSingle();
     // Lost a race with this save's own replay: fall through to the row that won.
-    if (error && error.code !== '23505') return writeFailure('[api/notes] insert', error, 'Failed to save note');
+    if (error && error.code !== '23505') {
+      // The workout this save minted has no note: it goes, so a retry mints it again.
+      if (minted) await events.deleteEvent(supabase, userId, eventId, { event_title: MINTED_TITLE, event_date: eventDate, triggered_by: 'user' });
+      return writeFailure('[api/notes] insert', error, 'Failed to save note');
+    }
     row = (data as NoteRow | null) ?? await loadNote(supabase, userId, eventId, eventDate);
     if (!row) return fail(500, 'Failed to save note');
     if (data) {
@@ -299,14 +320,27 @@ export async function saveNote(supabase: Admin, userId: string, body: SaveBody):
   // A note emptied before any Finish goes, with the workout it minted (R29).
   const state = stateOf(row);
   if (blank && state.minted && row.parse_status === 'none') {
-    const session = await loadSession(supabase, userId, eventId, eventDate);
-    if (!session?.finished_at) {
+    const [session, logged, exerciseNotes] = await Promise.all([
+      loadSession(supabase, userId, eventId, eventDate),
+      loadSavedRows(supabase, userId, eventId, eventDate),
+      supabase.from('workout_exercise_notes').select('exercise_id')
+        .eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate).limit(1),
+    ]);
+    // Only a workout that holds nothing but the note: anything the athlete
+    // logged in the tracker keeps the session, and the note is emptied in place.
+    const bare = !session?.finished_at && !session?.note
+      && !logged.savedSets.length && !logged.savedCardio.length && !exerciseNotes.error && !exerciseNotes.data?.length;
+    if (bare) {
+      const { data: gone, error } = await supabase
+        .from('workout_notes').delete()
+        .eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate)
+        .eq('text_version', row.text_version)
+        .select('event_id');
+      if (error) return writeFailure('[api/notes] empty note', error, 'Failed to remove note');
+      // Another save landed first: its text stands.
+      if (!gone?.length) return fail(409, STALE_SAVE);
       const dropped = await deleteSessionRows(supabase, userId, eventId, eventDate);
       if (dropped) return writeFailure('[api/notes] empty note', dropped, 'Failed to remove note');
-      const { error } = await supabase
-        .from('workout_notes').delete()
-        .eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate);
-      if (error) return writeFailure('[api/notes] empty note', error, 'Failed to remove note');
       await events.deleteEvent(supabase, userId, eventId, { event_title: MINTED_TITLE, event_date: eventDate, triggered_by: 'user' });
       return succeed({ note: null, removed: true });
     }
@@ -314,7 +348,12 @@ export async function saveNote(supabase: Admin, userId: string, body: SaveBody):
 
   const { data: updated, error: updateErr } = await supabase
     .from('workout_notes')
-    .update({ raw_text: text, text_version: row.text_version + 1, updated_at: now })
+    // A save during a parse discards that parse (R28): the claim is released
+    // in the same write, and the parse's own store is refused by the version.
+    .update({
+      raw_text: text, text_version: row.text_version + 1, updated_at: now,
+      ...(row.parse_status === 'pending' ? { parse_status: 'none', parse_claimed_at: null } : {}),
+    })
     .eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate)
     .eq('text_version', row.text_version)
     .select('*');
@@ -323,17 +362,6 @@ export async function saveNote(supabase: Admin, userId: string, body: SaveBody):
   // Another save landed between the read and the write.
   if (!saved) return fail(409, STALE_SAVE);
 
-  // A save during a parse discards that parse (R28): the claim is released,
-  // and the parse's own store is refused by the version it no longer matches.
-  if (saved.parse_status === 'pending') {
-    await supabase
-      .from('workout_notes')
-      .update({ parse_status: 'none', parse_claimed_at: null })
-      .eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate)
-      .eq('parse_status', 'pending');
-    saved.parse_status = 'none';
-    saved.parse_claimed_at = null;
-  }
   if (!blank) {
     const started = await startSession(supabase, userId, eventId, eventDate, body.startedAt ?? new Date());
     if (started) return writeFailure('[api/notes] session start', started, 'Failed to start session');
@@ -365,6 +393,8 @@ async function loadGroundContext(supabase: Admin, userId: string, eventId: strin
         .from('workout_set_logs')
         .select('definition_id,exercise_name,event_id,event_date,actual_weight,actual_reps,actual_duration,is_autofilled,is_warmup')
         .eq('user_id', userId)
+        // Up to the note's own day: a session after it is not this note's past (R11).
+        .lte('event_date', eventDate)
         .order('event_date', { ascending: true }).order('event_id').order('exercise_id').order('set_number')
         .range(from, to),
     ),
@@ -442,6 +472,10 @@ interface WritePlan {
   written: Written;
 }
 
+/** What a set row holds, as the note compares it. */
+const rowValues = (r: { definition_id?: unknown; actual_weight?: unknown; actual_reps?: unknown; actual_duration?: unknown }) =>
+  [r.definition_id, r.actual_weight, r.actual_reps, r.actual_duration].map(v => v ?? '').join('|');
+
 /**
  * What to write and what to take back. Reads the session's rows so a set the
  * athlete logged in the tracker is never overwritten: the note's sets for
@@ -460,32 +494,62 @@ async function planWrites(
       .select('section,exercise_id')
       .eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate),
   ]);
-  const mine = new Set(state.written.sets.map(setKey));
-  const myNotes = new Set(state.written.notes.map(exerciseKey));
+  // The note's rows: what the last reconcile wrote, and what one that never
+  // finished set out to write.
+  const owned = [...state.written.sets, ...(state.writing?.sets ?? [])];
+  const mine = new Set(owned.map(setKey));
+  const wrote = (key: string) => [state.written.values?.[key], state.writing?.values?.[key]].filter(v => v !== undefined);
+  const myNotes = new Set([...state.written.notes, ...(state.writing?.notes ?? [])].map(exerciseKey));
 
   const base = new Map<string, number>();
+  // A row of the note's that no longer holds what the note wrote: the athlete
+  // edited it in the tracker. It keeps its place and the note never rewrites
+  // or removes it.
+  const edited = new Set<string>();
+  const holds = new Map<string, string>();
   for (const row of saved.savedSets) {
     const key = { section: row.section as TrackedSection, exerciseId: row.exercise_id, setNumber: row.set_number };
-    if (mine.has(setKey(key))) continue;
+    if (mine.has(setKey(key))) {
+      holds.set(setKey(key), `${rowValues(row)}|${row.exercise_name}`);
+      const was = wrote(setKey(key));
+      if (was.length && !was.includes(rowValues(row))) edited.add(setKey(key));
+      continue;
+    }
     base.set(exerciseKey(key), Math.max(base.get(exerciseKey(key)) ?? 0, row.set_number));
   }
 
   const setLogs: Record<string, unknown>[] = [];
   const writtenSets: SetKey[] = [];
+  const values: Record<string, string> = {};
   for (const write of grounded.writes.sets) {
     const target = targetFor(write.definitionId, ctx.event, state);
     const setNumber = (base.get(exerciseKey(target)) ?? 0) + write.setNumber;
+    const key = setKey({ ...target, setNumber });
     writtenSets.push({ ...target, setNumber });
-    setLogs.push({
+    if (edited.has(key)) {
+      // Remembered as last written, so it stays an edited row on every later pass.
+      values[key] = wrote(key)[0];
+      continue;
+    }
+    const row = {
       event_id: eventId, event_date: eventDate, section: target.section, exercise_id: target.exerciseId,
       exercise_name: write.exerciseName, definition_id: write.definitionId, set_number: setNumber,
       planned_weight: null, planned_reps: null, planned_duration: null,
       actual_weight: write.actualWeight, actual_reps: write.actualReps, actual_duration: write.actualDuration,
       is_autofilled: false, is_warmup: false,
-    });
+    };
+    values[key] = rowValues(row);
+    // Already what the row holds: an answer about another line rewrites nothing.
+    if (holds.get(key) !== `${values[key]}|${row.exercise_name}`) setLogs.push(row);
   }
   const desired = new Set(writtenSets.map(setKey));
-  const staleSets = state.written.sets.filter(k => !desired.has(setKey(k)));
+  const seen = new Set<string>();
+  const staleSets = owned.filter(k => {
+    const key = setKey(k);
+    if (desired.has(key) || edited.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 
   const foreignNotes = new Set(((noteRows.data ?? []) as { section: TrackedSection; exercise_id: string }[])
     .map(r => exerciseKey({ section: r.section, exerciseId: r.exercise_id }))
@@ -495,18 +559,20 @@ async function planWrites(
   for (const { definitionId, note: text } of grounded.writes.exerciseNotes) {
     const target = targetFor(definitionId, ctx.event, state);
     if (foreignNotes.has(exerciseKey(target))) continue;
-    exerciseNotes.push({ ...target, note: text.slice(0, 2000) });
+    exerciseNotes.push({ ...target, note: clip(text, 2000) });
     writtenNotes.push(target);
   }
   const keptNotes = new Set(writtenNotes.map(exerciseKey));
-  for (const old of state.written.notes) {
-    if (!keptNotes.has(exerciseKey(old))) exerciseNotes.push({ ...old, note: '' });
+  for (const old of [...state.written.notes, ...(state.writing?.notes ?? [])]) {
+    if (keptNotes.has(exerciseKey(old))) continue;
+    keptNotes.add(exerciseKey(old));
+    exerciseNotes.push({ ...old, note: '' });
   }
 
   // The session's note: only when it is empty or still what the note wrote.
-  const wantNote = grounded.writes.sessionNote?.slice(0, 2000) ?? null;
+  const wantNote = grounded.writes.sessionNote ? clip(grounded.writes.sessionNote, 2000) : null;
   const current = session?.note ?? null;
-  const ours = current === null || current === state.written.sessionNote;
+  const ours = current === null || current === state.written.sessionNote || (!!state.writing && current === state.writing.sessionNote);
   const sessionNote = ours && wantNote !== current ? (wantNote ?? '') : undefined;
 
   return {
@@ -515,9 +581,10 @@ async function planWrites(
     exerciseNotes,
     sessionNote,
     score: grounded.writes.score,
-    clearScore: !grounded.writes.score && state.written.score,
+    clearScore: !grounded.writes.score && (state.written.score || !!state.writing?.score),
     written: {
       sets: writtenSets,
+      values,
       notes: writtenNotes,
       sessionNote: ours ? wantNote : state.written.sessionNote,
       score: !!grounded.writes.score,
@@ -583,7 +650,7 @@ export type ParseOutcome =
   /** Another request holds the parse (R28). */
   | { status: 'pending' }
   /** The model did not answer, or its answer was not one. The note is kept; a later Finish parses it (R14). */
-  | { status: 'failed'; reason: 'model-unavailable' | 'unreadable-answer' }
+  | { status: 'failed'; reason: 'key-rejected' | 'model-unavailable' | 'unreadable-answer' }
   /** The note changed while it was being read; that reading was not stored (R28). */
   | { status: 'discarded' };
 
@@ -657,8 +724,30 @@ async function callModel(
   return recordModelCall(
     supabase,
     { user_id: userId, model: NOTE_PARSE_MODEL, prompt_version: NOTE_PARSE_PROMPT_VERSION, mode: 'note_parse' },
-    () => client.messages.create(buildParseRequest(request), { timeout: PARSE_TIMEOUT_MS, maxRetries: 0 }),
+    async () => {
+      try {
+        return await client.messages.create(buildParseRequest(request), { timeout: PARSE_TIMEOUT_MS, maxRetries: 0 });
+      } catch (err) {
+        // The class and the HTTP status, never the SDK's own message: it is
+        // stored in coach_runs and logged, and it can quote the request.
+        throw new ModelCallError(err);
+      }
+    },
   );
+}
+
+class ModelCallError extends Error {
+  readonly status: number | null;
+  constructor(cause: unknown) {
+    const status = typeof (cause as { status?: unknown })?.status === 'number' ? (cause as { status: number }).status : null;
+    const name = (cause as Error)?.constructor?.name ?? typeof cause;
+    super(status ? `${name} ${status}` : name);
+    this.status = status;
+  }
+  /** Why the athlete got no reading: their key, or the model. */
+  get reason(): 'key-rejected' | 'model-unavailable' {
+    return this.status === 401 || this.status === 403 ? 'key-rejected' : 'model-unavailable';
+  }
 }
 
 const promptConventions = (rows: ConventionRow[]): PromptConvention[] => rows.map(r => ({ id: r.id, body: r.body }));
@@ -667,10 +756,19 @@ export async function parseNote(supabase: Admin, userId: string, body: ParseBody
   const { eventId, eventDate } = body;
   const note = await loadNote(supabase, userId, eventId, eventDate);
   if (!note) return fail(404, 'No note for this session');
-  if (!note.raw_text.trim()) return fail(400, 'The note is empty');
+  // An emptied note that was never read has nothing to finish. One that was
+  // read is finished like any other: its sets come back out of the logs (R3).
+  const blank = !note.raw_text.trim();
+  if (blank && !stateOf(note).view) return fail(400, 'The note is empty');
 
   // Two Finish requests for the same text make one model call (R28).
   if (note.parse_status === 'parsed' && note.parse_text_version === note.text_version) {
+    const state = stateOf(note);
+    if (state.writing) {
+      // The request that stored this reading died before its writes landed.
+      const healed = await reconcile(supabase, userId, note, state, await loadGroundContext(supabase, userId, eventId, eventDate));
+      if (!healed.ok) return healed;
+    }
     return succeed({ status: 'parsed', replayed: true });
   }
   if (!(await claimParse(supabase, userId, note))) {
@@ -696,42 +794,45 @@ export async function parseNote(supabase: Admin, userId: string, body: ParseBody
   }
 
   const conventionIds = ctx.conventions.map(c => c.id);
-  let message: Anthropic.Message;
-  try {
-    message = await callModel(supabase, userId, client, {
-      note: note.raw_text,
-      conventions: promptConventions(ctx.conventions),
-      library: ctx.library,
-    });
-  } catch (err) {
-    // Never the error's own text: an SDK error can quote request headers.
-    console.error('[api/notes] parse call failed:', (err as Error)?.constructor?.name ?? typeof err);
-    await markFailed(supabase, userId, note);
-    return succeed({ status: 'failed', reason: 'model-unavailable' });
+  let modelLines: ReturnType<typeof modelLinesFrom> = [];
+  // A note with no text has nothing for a model to read.
+  if (!blank) {
+    try {
+      const message = await callModel(supabase, userId, client, {
+        note: note.raw_text,
+        conventions: promptConventions(ctx.conventions),
+        library: ctx.library,
+      });
+      modelLines = modelLinesFrom(message, new Set(conventionIds));
+    } catch (err) {
+      const failure = err instanceof ModelCallError ? err : new ModelCallError(err);
+      console.error('[api/notes] parse call failed:', failure.message);
+      await markFailed(supabase, userId, note);
+      return succeed({ status: 'failed', reason: failure.reason });
+    }
   }
-  const modelLines = modelLinesFrom(message, new Set(conventionIds));
   if (!modelLines) {
     await markFailed(supabase, userId, note);
     return succeed({ status: 'failed', reason: 'unreadable-answer' });
   }
 
   const state = stateOf(note);
-  state.positions = locatePositions(note.raw_text, modelLines).positions;
+  state.positions = keepReadings(note, state, locatePositions(note.raw_text, modelLines).positions, ctx);
   state.conventionIds = conventionIds;
   delete state.pending;
   const { grounded, view } = ground(note, state, ctx);
   pruneToLines(state, view);
   const plan = await planWrites(supabase, userId, note, state, grounded, ctx);
-  state.written = plan.written;
+  state.writing = plan.written;
   state.view = view;
 
   // Stored only if the text it read is still the current version (R28).
-  const now = new Date().toISOString();
+  const now = nextStamp(note.updated_at);
   const { data: stored, error: storeErr } = await supabase
     .from('workout_notes')
     .update({
       parse: toJson(state), parse_status: 'parsed', parse_text_version: note.text_version, parse_claimed_at: null,
-      parsed_at: now, parse_model: NOTE_PARSE_MODEL, prompt_version: NOTE_PARSE_PROMPT_VERSION,
+      parsed_at: now, parse_model: NOTE_PARSE_MODEL, prompt_version: NOTE_PARSE_PROMPT_VERSION, updated_at: now,
     })
     .eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate)
     .eq('text_version', note.text_version)
@@ -742,19 +843,69 @@ export async function parseNote(supabase: Admin, userId: string, body: ParseBody
     return writeFailure('[api/notes] store parse', storeErr, 'Failed to store the parse');
   }
   if (!stored?.length) return succeed({ status: 'discarded' });
+  note.updated_at = now;
 
+  // A failure from here leaves `writing` on the stored reading, and the next
+  // Finish or answer brings the logs in line before it does anything else.
   const wrote = await executeWrites(supabase, userId, note, ctx, plan);
-  if (!wrote.ok) {
-    // The stored parse says more than the logs hold. Failed, so the next
-    // Finish reads the note again and reconciles from the same record.
-    await supabase
-      .from('workout_notes')
-      .update({ parse_status: 'failed' })
-      .eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate)
-      .eq('text_version', note.text_version);
-    return wrote;
-  }
+  if (!wrote.ok) return wrote;
+  state.written = plan.written;
+  delete state.writing;
+  const settled = await storeState(supabase, userId, note, state);
+  if (!settled.ok && settled.status !== 409) return settled;
   return succeed({ status: 'parsed' });
+}
+
+/**
+ * A line the athlete did not touch keeps the reading it had (R3): a second
+ * Finish does not hand it to the model's new opinion, so a line they
+ * confirmed or corrected stays as they left it. Only a line that is new, or
+ * whose text or exercise changed, takes the fresh reading, and it starts
+ * unconfirmed.
+ */
+function keepReadings(note: NoteRow, state: NoteState, fresh: LinePositions[], ctx: GroundContext): LinePositions[] {
+  if (!state.view) return fresh;
+  // Positions are offsets into the whole note, so a kept reading moves with its line.
+  let offset = 0;
+  const before = new Map<string, { text: string; start: number; position: LinePositions | undefined }>();
+  for (const l of [...state.view.lines].sort((a, b) => a.index - b.index)) {
+    before.set(l.identity, { text: l.text, start: offset, position: state.positions.find(p => p.line === l.index) });
+    offset += l.text.length + 1;
+  }
+  const starts = splitLines(note.raw_text).map(l => l.span.start);
+  const moved = (position: LinePositions, by: number, line: number): LinePositions => {
+    const shift = (span: { start: number; end: number }) => ({ start: span.start + by, end: span.end + by });
+    return {
+      ...position, line,
+      ...(position.name ? { name: shift(position.name) } : {}),
+      parts: position.parts.map(part => ({ ...part, span: shift(part.span) })),
+    };
+  };
+  const firstPass = ground(note, { ...state, positions: fresh }, ctx).view;
+  const kept: LinePositions[] = [];
+  const reread = new Set<string>();
+  for (const line of firstPass.lines) {
+    const old = before.get(line.identity);
+    if (old && old.text === line.text) {
+      if (old.position) kept.push(moved(old.position, starts[line.index] - old.start, line.index));
+      continue;
+    }
+    const now = fresh.find(p => p.line === line.index);
+    if (now) kept.push(now);
+    // The same words with different spacing: read afresh, so no answer given
+    // to the old reading carries to this one.
+    if (old) reread.add(line.identity);
+  }
+  state.confirmed = state.confirmed.filter(id => !reread.has(id));
+  state.discarded = state.discarded.filter(id => !reread.has(id));
+  for (const id of reread) delete state.setCounts[id];
+  return kept;
+}
+
+/** A stamp later than the row's last, so it can serve as the row's revision. */
+function nextStamp(previous: string | null | undefined): string {
+  const last = previous ? Date.parse(previous) : NaN;
+  return new Date(Math.max(Date.now(), Number.isNaN(last) ? 0 : last + 1)).toISOString();
 }
 
 // ─── Resolve (R16, R31, R33, R36, R41) ────────────────────────────────────────
@@ -806,35 +957,52 @@ const CONFIRMABLE: ReadonlySet<Flag['reason']> = new Set([
   'orphan-number', 'ambiguous', 'role-not-logged', 'record', 'no-history', 'unlike-last-session',
 ]);
 
+/** 409: another answer for this note landed first. The device reads the review again and repeats its own. */
+export const NOTE_BUSY = 'note-answer-in-flight';
+
+/**
+ * Store the state if the row is as this request read it: same text, and no
+ * other request's store since (`updated_at` is the row's revision; every
+ * write to the row moves it). Two answers that overlap cannot both land on
+ * the same reading and each write its own idea of the logs.
+ */
 async function storeState(supabase: Admin, userId: string, note: NoteRow, state: NoteState): Promise<ServiceResult> {
+  const stamp = nextStamp(note.updated_at);
   const { data, error } = await supabase
     .from('workout_notes')
-    .update({ parse: toJson(state) })
+    .update({ parse: toJson(state), updated_at: stamp })
     .eq('user_id', userId).eq('event_id', note.event_id).eq('event_date', note.event_date)
     .eq('text_version', note.text_version)
+    .eq('updated_at', note.updated_at)
     .select('event_id');
   if (error) return writeFailure('[api/notes] store state', error, 'Failed to save');
-  return data?.length ? succeed(undefined) : fail(409, PARSE_NOT_CURRENT);
+  if (data?.length) {
+    note.updated_at = stamp;
+    return succeed(undefined);
+  }
+  const now = await loadNote(supabase, userId, note.event_id, note.event_date);
+  return fail(409, now && now.text_version === note.text_version ? NOTE_BUSY : PARSE_NOT_CURRENT);
 }
 
-/** Ground again from the stored state and store it. For an answer that changes no set. */
-async function restate(supabase: Admin, userId: string, note: NoteRow, state: NoteState, ctx: GroundContext): Promise<ServiceResult<NoteView>> {
-  const { view } = ground(note, state, ctx);
-  state.view = view;
-  const stored = await storeState(supabase, userId, note, state);
-  return stored.ok ? succeed(view) : stored;
-}
-
-/** Ground again from the stored state, store it, then bring the logs in line. */
+/**
+ * Ground again from the stored state and bring the logs in line. The
+ * reading is stored first with what it is about to write, then the writes,
+ * then what was written: a request that dies between leaves `writing`
+ * behind, and the next one repeats the same writes before anything else.
+ */
 async function reconcile(supabase: Admin, userId: string, note: NoteRow, state: NoteState, ctx: GroundContext): Promise<ServiceResult<NoteView>> {
   const { grounded, view } = ground(note, state, ctx);
   const plan = await planWrites(supabase, userId, note, state, grounded, ctx);
-  state.written = plan.written;
   state.view = view;
-  const stored = await storeState(supabase, userId, note, state);
-  if (!stored.ok) return stored;
+  state.writing = plan.written;
+  const claimed = await storeState(supabase, userId, note, state);
+  if (!claimed.ok) return claimed;
   const wrote = await executeWrites(supabase, userId, note, ctx, plan);
   if (!wrote.ok) return wrote;
+  state.written = plan.written;
+  delete state.writing;
+  const settled = await storeState(supabase, userId, note, state);
+  if (!settled.ok) return settled;
   return succeed(view);
 }
 
@@ -847,12 +1015,17 @@ export async function resolveNote(
   if (note.parse_status !== 'parsed' || note.parse_text_version !== note.text_version) return fail(409, PARSE_NOT_CURRENT);
   const state = stateOf(note);
   let ctx = await loadGroundContext(supabase, userId, eventId, eventDate);
+  if (state.writing) {
+    // An earlier request stored its reading and died before its writes landed.
+    const healed = await reconcile(supabase, userId, note, state, ctx);
+    if (!healed.ok) return healed;
+  }
   let { view } = ground(note, state, ctx);
 
   if (action.kind === 'not-now') {
-    if (typeof action.routineId !== 'string' || !action.routineId) return fail(400, 'not-now needs a routineId');
+    if (typeof action.routineId !== 'string' || !ctx.routines.some(r => r.id === action.routineId)) return fail(404, 'No such routine');
     if (!state.dismissedUpdates.includes(action.routineId)) state.dismissedUpdates.push(action.routineId);
-    const done = await restate(supabase, userId, note, state, ctx);
+    const done = await reconcile(supabase, userId, note, state, ctx);
     return done.ok ? succeed({ view: done.value }) : done;
   }
 
@@ -876,8 +1049,7 @@ export async function resolveNote(
         return fail(409, 'The line has no unknown exercise');
       }
       const typed = exercise.typedName.trim();
-      // Its lines held for the name alone are the ones this answers.
-      const answered = exercise.lines.filter(i => view.lines[i].flags.every(f => f.reason === 'exercise'));
+      const lines = exercise.lines;
       if (action.kind === 'exercise') {
         const entry = ctx.library.find(e => e.id === action.definitionId);
         if (!entry) return fail(404, 'No such exercise');
@@ -897,9 +1069,21 @@ export async function resolveNote(
       }
       ctx = await loadGroundContext(supabase, userId, eventId, eventDate);
       ({ view } = ground(note, state, ctx));
-      // The exercise changed, so each line's identity did: confirm them as they are now.
-      for (const i of answered) {
-        if (view.lines[i].match?.status === 'resolved') state.confirmed.push(view.lines[i].identity);
+      // The name is answered and nothing else is: with the exercise known,
+      // each line is judged against its history like any other, so a would-be
+      // record still waits for its own confirmation (R11).
+      if (action.kind === 'new-exercise') {
+        // createDefinition answers a taken id as done; an archived entry holds it.
+        if (view.lines[line.index].match?.status !== 'resolved') {
+          return fail(409, 'An archived exercise already has this name. Restore it in the library, or choose another exercise.');
+        }
+        // Creating the exercise is the athlete saying these are its first sets.
+        for (const i of lines) {
+          const now = view.lines[i];
+          if (now.flags.length && now.flags.every(f => f.reason === 'no-history') && now.match?.status === 'resolved') {
+            state.confirmed.push(now.identity);
+          }
+        }
       }
       break;
     }
@@ -926,7 +1110,7 @@ export async function resolveNote(
         // A re-read whose quotes are not in the line is no reading (R5).
         if (reread?.rejected) reread = null;
       } catch (err) {
-        console.error('[api/notes] re-read call failed:', (err as Error)?.constructor?.name ?? typeof err);
+        console.error('[api/notes] re-read call failed:', (err instanceof ModelCallError ? err : new ModelCallError(err)).message);
         return fail(502, 'The line could not be re-read; try again');
       }
       // Read under the stated meaning whether or not the model said so.
@@ -945,7 +1129,7 @@ export async function resolveNote(
       if (ctx.conventions.length >= MAX_CONVENTIONS) return fail(409, TOO_MANY_CONVENTIONS);
       const { data, error } = await supabase
         .from('note_conventions')
-        .insert({ user_id: userId, body: pending.meaning, example_line: line.text.slice(0, 2000) })
+        .insert({ user_id: userId, body: pending.meaning, example_line: clip(line.text, 2000) })
         .select('*')
         .maybeSingle();
       if (error || !data) return writeFailure('[api/notes] convention', error, 'Failed to save the convention');
@@ -986,17 +1170,14 @@ export async function resolveNote(
     case 'discard': {
       if (!flagged.length) return fail(409, 'The line is not flagged');
       state.discarded.push(line.identity);
-      // A held line has nothing in the logs: there is no set to change.
-      const done = await restate(supabase, userId, note, state, ctx);
-      return done.ok ? succeed({ view: done.value }) : done;
+      break;
     }
     case 'ungroup': {
       const group = view.supersets.find(s => s.lines.includes(line.index));
       if (!group) return fail(409, 'The line is in no superset');
       const key = group.exerciseKeys.join('|');
       if (!state.ungrouped.includes(key)) state.ungrouped.push(key);
-      const done = await restate(supabase, userId, note, state, ctx);
-      return done.ok ? succeed({ view: done.value }) : done;
+      break;
     }
     default:
       return fail(400, 'Unknown action');
