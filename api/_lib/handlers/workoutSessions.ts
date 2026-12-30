@@ -11,6 +11,7 @@ import {
 import { enforceRateLimit } from '../rateLimit.js';
 import { applyEditTimes, applyQuickComplete, applyQuickUncomplete, buildBootstrap, buildFinishSummary, checkSwapShape, loadResolvedOccurrence } from '../trackerSession.js';
 import { sendFailure } from '../services/result.js';
+import { clearNoteParse } from '../services/notes.js';
 import { sendWriteFailure } from '../pgError.js';
 import { upsertByShape } from '../upsertByShape.js';
 import {
@@ -630,6 +631,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       sendWriteFailure(res, '[api/workout-sessions] cancel', failed, 'Failed to cancel session');
       return;
     }
+    // The note's text is the athlete's record and stays; what was read from
+    // it described rows that are gone (docs/specs/note-logging, R30).
+    await clearNoteParse(supabase, userId, eventId, eventDate);
     // A cancelled session has nothing left to show on the Lock Screen.
     await endLiveActivities(supabase, userId, { eventId, eventDate });
 

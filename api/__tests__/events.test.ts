@@ -229,6 +229,7 @@ describe('DELETE /api/events — existence check', () => {
       'activity_streams',
       'workout_cardio_logs',
       'workout_completions',
+      'workout_notes',
       'workout_sessions',
       'workout_set_logs',
     ]);

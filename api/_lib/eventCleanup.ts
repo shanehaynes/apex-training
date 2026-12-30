@@ -13,6 +13,9 @@ const TRACKED_TABLES = [
   'workout_cardio_logs',
   'workout_completions',
   'activity_streams',
+  // The note is part of its session (docs/specs/note-logging, R30): deleted
+  // with the workout, moved with a detached occurrence, re-dated with a move.
+  'workout_notes',
 ] as const;
 
 /**

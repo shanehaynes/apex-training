@@ -53,6 +53,10 @@ export const RATE_LIMITS = {
    *  only has to be loose enough never to be the reason a saved thread
    *  silently stops saving. */
   conversations: { windowSeconds: 600, max: 200 },
+  /** A note's parse, and the re-read of one line: each is one model call on
+   *  the athlete's key (docs/specs/note-logging, R10). A gym session is one
+   *  Finish and a few re-reads; thirty an hour is a loop, not an athlete. */
+  noteParse: { windowSeconds: 3600, max: 30 },
 } as const;
 
 export type RateLimitBucket = keyof typeof RATE_LIMITS;
