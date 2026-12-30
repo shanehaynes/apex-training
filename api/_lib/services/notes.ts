@@ -817,6 +817,14 @@ async function storeState(supabase: Admin, userId: string, note: NoteRow, state:
   return data?.length ? succeed(undefined) : fail(409, PARSE_NOT_CURRENT);
 }
 
+/** Ground again from the stored state and store it. For an answer that changes no set. */
+async function restate(supabase: Admin, userId: string, note: NoteRow, state: NoteState, ctx: GroundContext): Promise<ServiceResult<NoteView>> {
+  const { view } = ground(note, state, ctx);
+  state.view = view;
+  const stored = await storeState(supabase, userId, note, state);
+  return stored.ok ? succeed(view) : stored;
+}
+
 /** Ground again from the stored state, store it, then bring the logs in line. */
 async function reconcile(supabase: Admin, userId: string, note: NoteRow, state: NoteState, ctx: GroundContext): Promise<ServiceResult<NoteView>> {
   const { grounded, view } = ground(note, state, ctx);
@@ -844,7 +852,7 @@ export async function resolveNote(
   if (action.kind === 'not-now') {
     if (typeof action.routineId !== 'string' || !action.routineId) return fail(400, 'not-now needs a routineId');
     if (!state.dismissedUpdates.includes(action.routineId)) state.dismissedUpdates.push(action.routineId);
-    const done = await reconcile(supabase, userId, note, state, ctx);
+    const done = await restate(supabase, userId, note, state, ctx);
     return done.ok ? succeed({ view: done.value }) : done;
   }
 
@@ -915,6 +923,8 @@ export async function resolveNote(
         const modelLines = modelLinesFrom(message, new Set([...ctx.conventions.map(c => c.id), PENDING_CONVENTION]));
         const located = locatePositions(note.raw_text, (modelLines ?? []).filter(l => l.line === line.index + 1));
         reread = located.positions[0] ?? null;
+        // A re-read whose quotes are not in the line is no reading (R5).
+        if (reread?.rejected) reread = null;
       } catch (err) {
         console.error('[api/notes] re-read call failed:', (err as Error)?.constructor?.name ?? typeof err);
         return fail(502, 'The line could not be re-read; try again');
@@ -976,14 +986,17 @@ export async function resolveNote(
     case 'discard': {
       if (!flagged.length) return fail(409, 'The line is not flagged');
       state.discarded.push(line.identity);
-      break;
+      // A held line has nothing in the logs: there is no set to change.
+      const done = await restate(supabase, userId, note, state, ctx);
+      return done.ok ? succeed({ view: done.value }) : done;
     }
     case 'ungroup': {
       const group = view.supersets.find(s => s.lines.includes(line.index));
       if (!group) return fail(409, 'The line is in no superset');
       const key = group.exerciseKeys.join('|');
       if (!state.ungrouped.includes(key)) state.ungrouped.push(key);
-      break;
+      const done = await restate(supabase, userId, note, state, ctx);
+      return done.ok ? succeed({ view: done.value }) : done;
     }
     default:
       return fail(400, 'Unknown action');
