@@ -114,7 +114,7 @@ describe('"How many sets?" (R36)', () => {
     expect(await resolve(supabase, 2, { kind: 'sets', count: 3 })).toMatchObject({ ok: true });
     expect(sets(db).filter(s => s.startsWith('Push-Ups'))).toEqual(['Push-Ups ×20', 'Push-Ups ×20', 'Push-Ups ×20']);
     expect(await listOpenFlags(supabase, USER)).toEqual([]);
-    // Answered again with fewer: the extra sets are taken back.
+    // A line that states its count is not asked, and takes no answer.
     expect(await resolve(supabase, 0, { kind: 'sets', count: 2 })).toMatchObject({ ok: false, status: 409 });
   });
 

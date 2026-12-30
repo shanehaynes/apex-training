@@ -4,6 +4,8 @@ import { buildReview, listOpenFlags } from '../_lib/services/noteLists';
 import { purgeTrackedEventData, relabelTrackedEventId } from '../_lib/eventCleanup';
 import { NOTE_PARSE_MODEL, NOTE_PARSE_PROMPT_VERSION } from '../_lib/notes/prompt';
 import { L } from '../../src/lib/notes/__tests__/helpers';
+import { bestHistoricalDuration, bestHistoricalOneRM, bestHistoricalReps, isPerformedSet } from '../../src/lib/tracking/records';
+import type { SetLogRow } from '../../src/lib/db/types';
 import { DATE, EVENT, USER, answer, finish, model, rowsOf, save, sets, world } from './helpers/notesWorld';
 
 vi.mock('../_lib/services/liveActivity.js', () => ({ endLiveActivities: vi.fn(async () => 0) }));
@@ -175,6 +177,40 @@ describe('POST /api/notes-parse: Finish (R1, R4, R10, R12, R13, R29)', () => {
     await saveNote(supabase, USER, { eventId: 'planned', eventDate: DATE, text: 'Bench press 185x5', baseVersion: 0 });
     await parseNote(supabase, USER, { eventId: 'planned', eventDate: DATE }, model([L(1, 'n:Bench press', 'w:185', 'r:5')]).client);
     expect(rowsOf(db, 'workout_set_logs', 'planned').map(r => [r.set_number, r.actual_weight])).toEqual([[1, '135 lb'], [2, '185 lb']]);
+  });
+});
+
+describe('what the numbers read (R12, R13)', () => {
+  // The record computation every stat uses, over all the athlete's set rows.
+  const records = (db: ReturnType<typeof world>['db']) => {
+    const rows = db.tables.workout_set_logs as unknown as SetLogRow[];
+    return JSON.stringify([bestHistoricalOneRM(rows), bestHistoricalReps(rows), bestHistoricalDuration(rows)].map(m => [...m.entries()]));
+  };
+  const performed = (db: ReturnType<typeof world>['db'], name: string) =>
+    (db.tables.workout_set_logs as unknown as SetLogRow[]).filter(r => r.exercise_name === name && isPerformedSet(r));
+
+  it('counts a note\'s unflagged sets as performed sets, with no path of their own (R12)', async () => {
+    const { db, supabase } = world();
+    expect(performed(db, 'Bench Press')).toHaveLength(1);
+    await finish(supabase, NOTE, LINES);
+    expect(performed(db, 'Bench Press')).toHaveLength(4);
+    // Tonnage over the same rows: 200×5 before, plus 3 × 185×5.
+    const tonnage = performed(db, 'Bench Press').reduce((sum, r) => sum + parseFloat(r.actual_weight!) * Number(r.actual_reps), 0);
+    expect(tonnage).toBe(200 * 5 + 3 * 185 * 5);
+  });
+
+  it('leaves every record as it was after a parse, and moves one only on the athlete\'s confirmation (R13)', async () => {
+    const { db, supabase } = world();
+    const before = records(db);
+    await finish(supabase, 'Bench press 225x5\nPush ups 30\nDeadhang 4:00\nPull ups 10', [
+      L(1, 'n:Bench press', 'w:225', 'r:5'), L(2, 'n:Push ups', 'r:30'), L(3, 'n:Deadhang', 'd:4:00'), L(4, 'n:Pull ups', 'r:10'),
+    ]);
+    // Three would-be records held, one ordinary set written.
+    expect(sets(db)).toEqual(['Pull-Ups ×10']);
+    expect(records(db)).toBe(before);
+    await resolveNote(supabase, USER, { eventId: EVENT, eventDate: DATE, line: 0, action: { kind: 'confirm' } }, null);
+    expect(records(db)).not.toBe(before);
+    expect(bestHistoricalOneRM(db.tables.workout_set_logs as unknown as SetLogRow[]).get('Bench Press')).toMatchObject({ weight: 225, reps: 5 });
   });
 });
 
