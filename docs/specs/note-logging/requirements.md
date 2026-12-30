@@ -52,7 +52,16 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
   never a number. Code reads every weight, rep count, duration, distance and
   score out of the note's own characters. A parse that points outside the note,
   at overlapping ranges, or at text that is not a number where one is required
-  is rejected for that line.
+  is rejected for that line. The model gives each piece as the text it quotes
+  from a line, in the order the pieces appear; code finds each quote in that
+  line, left to right, a number whole (`5` is not the 5 in `65`), and a quote
+  that is not there in that order is a rejected position. A unit written
+  beside a number (`3 min`, `100kg`) is read with it, and a number that is
+  part of something longer is rejected: the 25 of `BW+25`, the 70 of `70%`,
+  the 5 of `5k` or `2.5`, a rep count with a unit of time or weight beside
+  it. A bodyweight load (`BW+25`) is therefore held, not read, in this
+  feature. A duration with no unit is seconds. A rep count has at most four
+  digits and a set count two.
 - **R6** Code expands shorthand the positions describe: `65x5 for 3` and
   `50 x 5 x 3` become three sets of 5 at that weight; `185x5, 5, 5` becomes
   three sets at 185; `100/120/120 x 5` becomes one set at each weight; a rep
@@ -61,17 +70,25 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
   unit: `20 x 3` is reps then sets in `corpus/note-02.md`, `15 x 5` weight then
   reps, and `3x12` sets then reps elsewhere. The model assigns each number its
   role and is told to mark the line ambiguous (R11) when neither the line nor a
-  convention of the athlete's (R34) settles it.
+  convention of the athlete's (R34) settles it. Numbers that do not pair into
+  sets are rejected as R5 rejects a position: two weights beside three rep
+  counts, a set count that disagrees with the sets listed (`185x5, 5, 5 for
+  2`), a count with nothing to count, more than 100 sets on one line.
 - **R7** Which exercise a line belongs to is decided in code, by matching the
   typed name (or the plan header the line sits under) against the athlete's
   library names and aliases, in this order, stopping at the first step that yields
   any entry. One entry resolves the line; more than one at that step flags it,
   and later steps are not tried:
   1. the same words: case, spacing, punctuation, plurals and word order ignored,
-     known abbreviations expanded (`SL`, `DB`, `BB`, `w`), filler words dropped;
-  2. the same words allowing one letter wrong, missing or extra in a typed word
-     of five or more ("Landline", "Singe");
-  3. when the typed name has at least two words: every typed word contained
+     known abbreviations expanded (`SL`, `DB`, `BB`, `w`), filler words
+     (`with`, `and`, `the`, `of`) dropped; words are letters and digits in any
+     script;
+  2. the same words allowing one letter wrong, missing or extra in one typed
+     word of five or more ("Landline", "Singe"), or in a name typed as one
+     word against the entry's words run together ("Pulups"); a name with two
+     such words does not match, and a digit is never a mistyped letter;
+  3. when the typed name has at least two words, and two different ones once
+     filler is dropped ("the ring" is one): every typed word contained
      in an entry's name that is at most one word longer ("Single Overhead
      Press" typed, "Overhead Press Single Arm" in the library). A short typed
      name inside a much longer entry name is not a match: in
@@ -90,10 +107,15 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
 - **R8** Text that is not a set, score or exercise name is kept: as the
   exercise's note when it sits on that exercise's lines, otherwise as the
   session note. No character of the note is discarded without being shown in the
-  review.
+  review. The marks between numbers are read as notation, from a closed list:
+  `x`, `for`, `at`, `of`, `by`, `set(s)`, `rep(s)`, `times`, punctuation, and
+  the `s` of `65s`. Any other leftover word is kept as a note.
 - **R9** A typed workout with a whole-session result (a time, rounds, reps) is
   saved with that score on the session, using the scoring fields the tracker
-  already writes.
+  already writes. A time needs a colon or a unit; a bare number is not read as
+  one. A second score in one note is rejected. A score on a flagged line is
+  held with the line (R13). Whether a score is a record is not decided here:
+  the tracker compares scores within a template, and a note has none.
 - **R10** Every parse writes one `coach_runs` row naming the surface, model and
   prompt version, and is rate limited per athlete.
 
@@ -102,10 +124,22 @@ says which milestone delivers it. "The note" is the raw text the athlete typed;
   exercise does not resolve to one library entry (R7); a number on it was
   assigned to nothing; its positions were rejected (R5); the model marked it
   ambiguous; a number was given a role the exercise does not log (a weight on an
-  exercise logged by reps alone); or one of its sets would be a new record for
+  exercise logged by reps alone); one of its sets would be a new record for
   that exercise by any measure the PR code computes, which includes every set of
-  an exercise with no history. A record therefore never comes from a note
-  without the athlete's confirmation.
+  an exercise with no history and the first set by a measure the exercise has
+  never been logged in (a first weighted set after reps alone); it reads
+  unlike the exercise's last session; the model read it twice; or it has sets
+  and no exercise (no name on it or above it in its blank-line group, or
+  words before its numbers, a comment included, that were not read as a
+  name; words after the numbers are a note). A record
+  therefore never comes from a note without the athlete's confirmation. A line
+  reads unlike the last session when every set of that session logged a
+  weight, a rep count or a duration and the line has none of it, or when its
+  weight and reps, read the other way round in the athlete's unit, sit closer
+  to those sets of that session that logged both (open question 11). A set
+  with a weight and a duration and no reps has no measure in the PR code and
+  is held by neither rule. "Logs" is what any earlier set of the exercise carried, or its
+  library entry declares.
 - **R12** Unflagged sets are written to the session's logs at Finish with no
   further action from the athlete, and count toward analytics at once.
 - **R13** Flagged sets are written to no log table. They exist only in the
@@ -204,7 +238,9 @@ round").
   never a digit, and code does the arithmetic: two set counts on one line
   multiply, so `10x10 (3) for 3` under the convention above is nine sets of 10
   at 10. A line read with a convention is unflagged unless another rule in R11
-  holds, and the review names the convention on that line.
+  holds, and the review names the convention on that line. Two set counts on a
+  line read with no convention the athlete holds are held as ambiguous,
+  whether or not the model marked it.
 - **R35** The profile page lists the athlete's conventions, each with its
   example line, and each can be edited or deleted. Deleting one changes no saved
   set; it stops applying from the next parse. An athlete holds at most 20, of at
@@ -223,7 +259,8 @@ ask afterwards.
   exercise written as several sets (`185x5, 5, 5`, a weight per set, more than
   one line), or in a note that states no set count anywhere. The open-flags
   list (R17) carries it. A convention (R34) such as "no count means one set"
-  ends it for that athlete.
+  ends it for that athlete: a line read with a convention is not asked. A
+  count the note states on a line that was rejected still counts as stated.
 
 ### Saved routines
 A routine is a named group of lines the athlete saved from one of their own
@@ -378,7 +415,12 @@ Each needs Shane before the milestone named.
     the model each resolved exercise's last sets and flag a reading far from
     them; or flag every two-number line until a convention covers it. Shane's
     labels (2026-12-24) confirm both orders occur in one note. Decide after
-    more notes. (Before M2.)
+    more notes. (Before M2.) Built in M2 (2026-12-29) as R11's last-session
+    rule, a form of the first option that needs no threshold: a role the last
+    session always logged is missing, or the pair fits that session better
+    swapped. Its cost is one tap on a bodyweight day of an exercise last
+    logged with weight, and one when weight and reps cross between sessions
+    (10 × 12 last time, 12 × 10 today). Shane's to overturn.
 12. **Does a routine follow its last use?** R41 changes a routine only on a
     tap, so a day the athlete cut the warm-up short does not shrink it for
     good. The cost: a routine exists to be edited to the day's numbers, so
