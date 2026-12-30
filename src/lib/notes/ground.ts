@@ -613,6 +613,26 @@ export function groundNote(input: GroundInput): GroundedNote {
     line.identity = JSON.stringify([line.exerciseKey ?? line.kind, lines[line.index].text.trim(), nth]);
   }
 
+  // R16: the athlete confirmed the reading. What cannot be confirmed stays
+  // held: positions with no reading, and a line with no library entry.
+  const confirmed = new Set(input.confirmed ?? []);
+  for (const line of out) {
+    if (!confirmed.has(line.identity) || !line.flags.length) continue;
+    const unreadable = line.flags.some(f => f.reason === 'rejected' || f.reason === 'exercise');
+    if (unreadable || line.kind !== 'exercise' || line.match?.status !== 'resolved') continue;
+    line.lifted = line.flags;
+    line.flags = [];
+  }
+
+  // R36, answered: the one set typed, as many times as the athlete says.
+  for (const line of out) {
+    const count = input.setCounts?.[line.identity];
+    if (!line.howManySets || !Number.isInteger(count) || count! < 1 || count! > MAX_SETS_PER_LINE) continue;
+    line.sets = Array.from({ length: count! }, () => line.sets[0]);
+    line.howManySets = false;
+    line.answeredSets = count;
+  }
+
   // R31: exercises on consecutive lines, set off by blank lines. A note with
   // one group has nothing to be set off from.
   const supersets: GroundedSuperset[] = [];

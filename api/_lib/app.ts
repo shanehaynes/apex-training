@@ -40,6 +40,7 @@ import coachReflections from './handlers/coachReflections.js';
 import workoutDraft from './handlers/workoutDraft.js';
 import analyticsCompute from './handlers/analyticsCompute.js';
 import blockCycle from './handlers/blockCycle.js';
+import { notes, notesConventions, notesFlags, notesParse, notesResolve, notesReview, notesRoutines } from './handlers/notes.js';
 import { handleTrainingBlocks } from './trainingBlocks.js';
 import { handleMeals } from './meals.js';
 import { handleMealFavorites } from './mealFavorites.js';
@@ -126,6 +127,15 @@ app.all('/coach-reflections', bridge(coachReflections));
 // upsert + event write done with the web's own pure functions (docs/ios/
 // backend-changes.md, W7).
 app.all('/workout-draft', bridge(workoutDraft));
+// Note logging (docs/specs/note-logging): the note, its parse, the athlete's
+// answers on flagged lines, and their shorthand and routines.
+app.all('/notes', bridge(notes));
+app.all('/notes-parse', bridge(notesParse));
+app.all('/notes-resolve', bridge(notesResolve));
+app.all('/notes-review', bridge(notesReview));
+app.all('/notes-flags', bridge(notesFlags));
+app.all('/notes-conventions', bridge(notesConventions));
+app.all('/notes-routines', bridge(notesRoutines));
 // The analytics engine over the caller's rows, for clients that render
 // TileData instead of raw logs (docs/ios/backend-changes.md, W8).
 app.all('/analytics-compute', bridge(analyticsCompute));

@@ -101,6 +101,7 @@ const TRACKED_TABLES = [
   'activity_streams',
   'workout_cardio_logs',
   'workout_completions',
+  'workout_notes',
   'workout_sessions',
   'workout_set_logs',
 ];
@@ -115,6 +116,7 @@ describe('POST /api/event-instances — deleting one occurrence', () => {
       'activity_streams',
       'workout_cardio_logs',
       'workout_completions',
+      'workout_notes',
       'workout_sessions',
       'workout_set_logs',
     ]);

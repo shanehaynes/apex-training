@@ -81,6 +81,15 @@ export interface GroundInput {
   conventionIds?: string[];
   history?: NoteHistoryRow[];
   weightContext?: WeightContext;
+  /**
+   * Identities of lines whose reading the athlete confirmed (R16). Their
+   * flags are lifted and their sets written. A line with no reading (rejected
+   * positions) or no library entry cannot be confirmed: there is nothing to
+   * write, or nowhere to write it.
+   */
+  confirmed?: string[];
+  /** The athlete's answer to "How many sets?" (R36), by line identity: 1 to 100. */
+  setCounts?: Record<string, number>;
 }
 
 // ─── Names (R7) ───────────────────────────────────────────────────────────────
@@ -148,8 +157,12 @@ export interface GroundedLine {
   notes: Quote[];
   /** R11. A line with any flag is held: its sets reach no log table (R13). */
   flags: Flag[];
+  /** The flags the athlete's confirmation lifted. The line is written. */
+  lifted?: Flag[];
   /** R36's question. Not a hold. */
   howManySets: boolean;
+  /** The athlete's answer to it: the one set typed, this many times. */
+  answeredSets?: number;
   conventionId?: string;
   /** Same string, same line (R3). Empty for a blank line. */
   identity: string;

@@ -117,7 +117,7 @@ describe('instrumentMessages on a real SDK client', () => {
 // The Records fail to compile when ChatMode or CoachRunSurface grows a value
 // this list does not name.
 const CHAT_MODES: Record<ChatMode, true> = { chat: true, builder: true, analytics: true, planner: true };
-const SURFACES: Record<CoachRunSurface, true> = { summary: true, weekly: true, reflection: true, recap: true };
+const SURFACES: Record<CoachRunSurface, true> = { summary: true, weekly: true, reflection: true, recap: true, note_parse: true };
 
 describe('coach_runs_mode_check', () => {
   it('the latest migration defining it allows every chat mode and every surface', () => {

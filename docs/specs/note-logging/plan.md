@@ -7,8 +7,10 @@ babysitter between milestones.
 
 **Owns:** `docs/specs/note-logging/`; `supabase/migrations/phaseN_workout_notes.sql`
 (new); `src/lib/notes/` (new); `api/_lib/handlers/notes.ts` and
-`api/_lib/services/notes.ts` (new) with their tests; the route lines for them in
-the Hono router; in M3 only, `api/_lib/handlers/workoutSessions.ts`
+`api/_lib/services/notes.ts`, `api/_lib/services/noteLists.ts` and
+`api/_lib/notes/` (the parse prompt) (new) with their tests; the route lines for
+them in the Hono router; the `note_parse` surface in `api/_lib/coachRuns.ts` and
+the `noteParse` bucket in `api/_lib/rateLimit.ts`; in M3 only, `api/_lib/handlers/workoutSessions.ts`
 (extracting its session writes into a service without changing behaviour, and
 the note's part of cancel), `api/_lib/eventCleanup.ts` and the detach path in
 `api/_lib/services/` (R30); `evals/` cases and scorer for the parse (new files only);
@@ -22,9 +24,11 @@ hooks, `scripts/merge-policy.mjs`); `MISSION.md`, `TECHSTACK.md`, `ROADMAP.md`;
 read-only imports); `api/chat.ts`; `src/styles/app.css`, `content.ts`,
 `tips/index.ts` (onboarding board).
 **Depends on:** The privacy text (open question 2) is Shane's PR and must be
-live before M4 reaches TestFlight; the corpus (question 6) before M3 merges.
+live before M4 reaches TestFlight; the corpus (question 6) before M3b (the
+parse eval) is run.
 The other open questions are built as the 2026-12-28 session-log entry says.
-**Status:** building (Shane, 2026-12-28). M1 merged (#588); M2 in PR.
+**Status:** building (Shane, 2026-12-28). M1 (#588) and M2 (#589) merged; M3 in
+PR; M3b waits on the corpus; M4 next.
 
 ## Approach
 
@@ -93,7 +97,8 @@ position, and `groundNote` reads only positions. The model's text is used to
 find the note's characters, never in place of them.
 
 **API** (`api/_lib/handlers/notes.ts`, behind the Hono router; no new root
-function):
+function). Each route is one path segment (`/api/notes-parse`, not
+`/api/notes/parse`): the dev server's API plugin serves no nested path.
 
 - `GET /api/notes` returns one session's note: `raw_text`, `text_version`, the
   parse and whether the parse is of the current text (`parse_text_version`).
@@ -102,30 +107,34 @@ function):
 - `PUT /api/notes` saves raw text for a session; mints the event when the note
   is blank-start, with a client id so a retry cannot create two (the
   `workoutDraft` service already does this for the builder).
-- `POST /api/notes/parse` runs R4: key, one model call, grounding, then writes
+- `POST /api/notes-parse` runs R4: key, one model call, grounding, then writes
   unflagged sets through the same code the tracker's saves use, so PRs and
   analytics need no new path. That code lives inside the `workoutSessions.ts`
   handler today; M3 extracts it into `api/_lib/services/` first, with the
   handler's tests unchanged. The parse is claimed with one conditional update on
   `(session, text_version)` before the model is called (R28), and Finish goes
   through the tracker's finish path (R29).
-- `POST /api/notes/resolve` confirms or corrects one flagged line (R16) and
-  writes its sets and the alias. With a stated meaning (R33) it first answers
+- `POST /api/notes-resolve` answers one flagged line (R16) and writes its sets
+  and the alias. The answers are a closed list: confirm, choose a library
+  entry, create the exercise, state a meaning, confirm that meaning, a set
+  count (R36), read weight and reps the other way round, discard, ungroup
+  (R31) and "Not now" (R41). There is no free-form correction: a line that is
+  wrong in some other way is fixed in the note and finished again. With a stated meaning (R33) it first answers
   with a re-read of that one line (one model call, logged as R10 logs a parse)
   and writes nothing; the confirming call writes the sets and the convention.
-- `GET`, `PUT` and `DELETE /api/notes/conventions` read and edit the athlete's
+- `GET`, `PUT` and `DELETE /api/notes-conventions` read and edit the athlete's
   list (R35).
-- `GET`, `PUT` and `DELETE /api/notes/routines` list, save, rename, edit and
+- `GET`, `PUT` and `DELETE /api/notes-routines` list, save, rename, edit and
   delete a routine (R38, R41, R42), refusing a name that is another routine's
   or, on save, a library entry's. The list carries each routine's `updated_at`
   and is cached on the device for R39's chip.
-- `GET /api/notes/review` returns, for one session, its headings and the offer
+- `GET /api/notes-review` returns, for one session, its headings and the offer
   each carries now ("Save as", "Fill", "Update" or none), worked out from the
   stored note, the library and the current routines (R43). "Not now" on an
   update is recorded in the parse's resolutions through `POST
-  /api/notes/resolve`. "Fill" needs no endpoint: the device inserts the lines
+  /api/notes-resolve`. "Fill" needs no endpoint: the device inserts the lines
   as the chip does and saves through `PUT /api/notes`; the next Finish parses.
-- `GET /api/notes/flags` returns the open flags for R17. The tables have no
+- `GET /api/notes-flags` returns the open flags for R17. The tables have no
   owner policy (phase62), so no client reads them through PostgREST.
 
 **iOS** (W18 on the iOS board; lanes start at `docs/ios/MASTER.md`). The note is
@@ -187,44 +196,56 @@ Delivers: R5, R6, R7, R8, R9, R11, R37
       renaming a header changes the identity of every line under it; two
       identical lines under one exercise are distinct.
 
-### M3 — Parse API and its eval
-Builds the server half of R2 (save), R16 (resolve), R33 (stating a meaning),
-R35 (the list) and R38, R40, R41 and R42 (routines); each is delivered, with its client half, by the iOS milestone
-named below.
-Delivers: R1, R3, R4, R10, R12, R13, R14, R27, R28, R29, R30, R34, R36
-- [ ] The three endpoints above, tested against a fake model client, including a
+### M3 — Parse API
+Builds the server half of R2 (save), R16 (resolve), R28 (one parse in flight),
+R33 (stating a meaning), R34 (conventions), R35 (the list) and R38, R40, R41,
+R42 and R43 (routines); each is delivered, with its client half, by the
+milestone named below.
+Delivers: R1, R3, R4, R10, R12, R13, R14, R29, R30, R36
+- [x] The endpoints above, tested against a fake model client, including a
       model that returns garbage, one that times out, and a replayed request.
-- [ ] Unflagged sets land in the session's logs; flagged sets land in no log
+- [x] Unflagged sets land in the session's logs; flagged sets land in no log
       table (asserted by reading every log table after a parse with flags).
-- [ ] Session writes are extracted from the `workoutSessions.ts` handler into a
+- [x] Session writes are extracted from the `workoutSessions.ts` handler into a
       service; the handler's existing tests pass unchanged.
-- [ ] Two concurrent parse requests make one model call; a save during a parse
-      discards that parse; a stale save is refused.
-- [ ] Deleting the workout, cancelling the session and detaching an occurrence
+- [x] Two concurrent parse requests make one model call (in memory, and
+      against Postgres on the local stack); a save during a parse discards that
+      parse; a stale save is refused.
+- [x] Deleting the workout, cancelling the session and detaching an occurrence
       each leave the note as R30 says.
-- [ ] A parse is given the athlete's conventions and records which it was
+- [x] A parse is given the athlete's conventions and records which it was
       given; resolve with a meaning re-reads one line, writes nothing until
       confirmed, then writes the sets and the convention; the 21st is refused.
-- [ ] The routine endpoints: list, save, rename, edit, delete; refused are a
+- [x] The routine endpoints: list, save, rename, edit, delete; refused are a
       name that is another routine's, a save under a library entry's name or
       alias, the 51st routine, a 21st line, a blank line in the body, a body
       over 1,000 characters (a multi-byte body at the limit is accepted) and a
       name outside 3 to 60.
-- [ ] The parse is given the athlete's routine names for R37; the model request
+- [x] The parse is given the athlete's routine names for R37; the model request
       holds the note and the conventions and no routine that is not in the
       note.
-- [ ] The review read (R43): each offer against the current routines; no "Save
+- [x] The review read (R43): each offer against the current routines; no "Save
       as" on an older note once the routine exists; "Update" only on a note
       finished after the routine last changed, and not after "Not now"; nothing
       left behind by a delete or rename; no offer on an over-limit group.
-- [ ] A missing key answers with the same error shape the coach uses; the key
+- [x] A missing key answers with the same error shape the coach uses; the key
       never appears in a response or a log line.
+
+### M3b — Parse eval
+Split from M3 on 2026-12-30 so the iOS build does not wait on the corpus. It
+runs when Shane's notes number 20 (question 6), in any order with M4 to M6, and
+before the feature is called shipped. Until it has run, nothing has measured
+the parse prompt against a real model.
+Delivers: R27
 - [ ] The parse eval suite exists, built from Shane's notes, and the
       `eval-analyst` agent has run it on the chosen model and reported R27's two
       numbers.
+- [ ] R34's eval cases: line 7 of `corpus/note-01.md` flagged with no
+      convention and read as nine unflagged sets with one; a bracketed comment
+      elsewhere in the note not read as a count.
 
 ### M4 — Note screen (iOS)
-Delivers: R2, R19, R20, R21, R22, R32, R39
+Delivers: R2, R19, R20, R21, R22, R28, R32, R39
 - [ ] The note screen: today's note, plan headers with last and year best,
       autosave to GRDB, the write queue carrying it, Finish in the top bar.
 - [ ] Typing with the network off, force-quitting and relaunching shows the same
@@ -238,7 +259,7 @@ Delivers: R2, R19, R20, R21, R22, R32, R39
       keyboard up and a note with a chip showing.
 
 ### M5 — Review and flags (iOS)
-Delivers: R15, R16, R17, R18, R23, R31, R33, R38, R40, R41, R43
+Delivers: R15, R16, R17, R18, R23, R31, R33, R34, R38, R40, R41, R43
 - [ ] The finished session shows structured sets with flagged lines marked, the
       resolve actions, and "Note".
 - [ ] "What does this mean?" on a flagged line: the answer, the re-read shown
@@ -352,6 +373,81 @@ This session's, where the requirements left room; each is Shane's to overturn:
   record; deleting the workout deletes it.
 
 ## Session log
+- 2026-12-30 · M3 built: the session writes extracted to
+  `api/_lib/services/sessions.ts` (the handler's 64 tests unchanged), then
+  `services/notes.ts`, `services/noteLists.ts`, `handlers/notes.ts`,
+  `notes/prompt.ts` and seven routes. M3 was split: the API ships now, the
+  eval is M3b and waits on the corpus, so R27 is unproven and no real model
+  has read the prompt yet. R28 moved to M4's delivery and R34 to M5's, where
+  the last half of each row's proof lands; their server halves are tested
+  here. Decided here, each Shane's to overturn:
+  - Routes are one segment (`/api/notes-parse`), because
+    `dev/vercelApiPlugin.ts` serves no nested path.
+  - The model is `claude-haiku-4-5-20251001` (question 5 at its
+    recommendation, pending R27), one forced tool call, 45 seconds, no retry.
+  - One function reconciles the logs with the stored reading after a parse and
+    after every answer, by diffing against what the note last wrote. Sets go
+    to the plan's exercise when the workout plans that library entry, else to
+    an exercise the note adds. The note's set numbers start after any set the
+    athlete logged in the tracker, and it never rewrites a row it did not
+    write.
+  - Finish stamps the end time once; finishing an edited note again does not
+    move it (question 14 at its recommendation).
+  - A failed parse answers 200 with `status: 'failed'`, not an error: the
+    note is saved and the session finished, and the device has nothing to
+    retry but Finish (R14).
+  - Answers are a closed list (Approach, API). Choosing an exercise also lifts
+    the name flag from that exercise's other lines. A set count is answerable
+    only on a line marked "How many sets?".
+  - A blank note's workout is a one-off `weights` event titled "Workout".
+    Emptying that note before any Finish removes note, session and event; a
+    planned workout's note is emptied in place.
+  - Conventions are created only by confirming a stated meaning; the list
+    endpoint edits and deletes. A rename of a routine may take a library
+    entry's name; only a save is refused that (R38 says "on save").
+  - "Update" compares lines trimmed, and a note qualifies when its parse is
+    later than the routine's last change.
+  - Parse and "what does this mean?" share a new rate bucket, 30 an hour.
+    Saves ride the tracker's bucket.
+  - Model errors are logged by class name only, never by message: an SDK
+    error can carry the key.
+  - `workout_notes` joined `TRACKED_TABLES`, so delete, detach and re-date
+    carry the note; three existing tests that pin that list, and the one that
+    pins the `coach_runs` surfaces, gained the new name. No other existing
+    test changed.
+  - After the `reviewer` agent's findings (three critical, all fixed before
+    the PR): a line the athlete did not touch keeps the reading it had, and a
+    second Finish gives only new or changed lines to the model's fresh
+    reading (R3); a respaced line is read afresh and starts unconfirmed. Every
+    store of the reading is conditional on the row's `updated_at`, so two
+    answers that overlap cannot both land; the loser gets `409
+    note-answer-in-flight` and repeats. The reading is stored with what it is
+    about to write before the writes and settled after, so a request that
+    dies between is finished by the next one, with no second model call. A
+    set the note wrote and the athlete then edited in the tracker is the
+    athlete's: the note neither rewrites nor removes it. An emptied blank
+    note takes its workout with it only when the session holds nothing else.
+    History is every session up to the note's own day, never a later one
+    (R11). Choosing an exercise for an unknown name answers the name only: a
+    would-be record on it still waits (R11 over R16); creating the exercise
+    confirms its first sets. A finished note emptied and finished again takes
+    its sets out of the logs with no model call. A failed parse says
+    `key-rejected` or `model-unavailable`, and `coach_runs.error` holds the
+    error's class and status, never the SDK's message.
+  - Left as found, the reviewer's smaller points: an alias or a convention
+    written just before a refused store stays (a repeat can add the
+    convention twice); the 20-convention cap is read then insert; a planned
+    workout's note emptied before Finish leaves its session open.
+  - **For Shane:** the split is a lowered bar, not a detail. As merged on
+    `main`, M3 carried R27 and the corpus was due "before M3 merges";
+    `TECHSTACK.md` says every coach change passes the eval gate. This PR puts
+    a prompt and seven routes on `main` that no eval has scored. Nothing calls
+    them until M4's build, and the plan now forbids calling the feature
+    shipped before M3b. The PR is a draft until Shane says the split stands.
+  Not verified: the prompt against a real model (M3b, and the `app-verifier`
+  run after merge); a parse reading an athlete's whole set history on each
+  Finish at Shane's volume; the routes over HTTP (the handlers are tested
+  through their functions and on the local stack, not through the router).
 - 2026-12-29 · M2 built: `src/lib/notes/` (`locatePositions`, `groundNote`,
   `resolveName`, `findHeadings`) and 118 tests, both corpus notes among them.
   Decided here, each Shane's to overturn: the model quotes text and code
@@ -390,7 +486,7 @@ This session's, where the requirements left room; each is Shane's to overturn:
   merged since), and for 11 M2 builds the first option, a two-number line
   whose reading is far from the exercise's last sets is flagged. Not extended:
   2 (privacy) is legal text and stays Shane's PR before a build that can send
-  a note reaches TestFlight, and 6 (the corpus) is needed before M3 merges.
+  a note reaches TestFlight, and 6 (the corpus) is needed before M3 merges (since 2026-12-30: before M3b runs).
   His direct request stands in for question 1; `ROADMAP.md` is not edited.
   M1 written as `phase62_workout_notes.sql`. The three tables take phase54's
   posture (RLS on, no policies, service role only), not the owner-read policy
@@ -473,30 +569,31 @@ This session's, where the requirements left room; each is Shane's to overturn:
 ## Learned
 
 ## Next brief
-**M3 — Parse API and its eval.** Cut `feat/note-logging-m3` once M2 has
-merged (M1 is #588). Start with the extraction: move the session writes out of
-`api/_lib/handlers/workoutSessions.ts` into `api/_lib/services/` with that
-handler's tests unchanged, in a commit of its own. Then
-`api/_lib/services/notes.ts` and `api/_lib/handlers/notes.ts` behind the Hono
-router: `GET` and `PUT /api/notes` (versioned saves, a client id on the first
-save of a blank note, a stale save refused), `POST /api/notes/parse` (claim on
-`(session, text_version)` with `parse_claimed_at`, the key from
-`getAnthropicKey`, one model call, `locatePositions` then `groundNote` from
-`src/lib/notes/`, `writes.sets` through the extracted service, the whole
-grounded result stored in `parse` with `parse_text_version`, one `coach_runs`
-row with `mode = 'note_parse'`, Finish through the tracker's finish path),
-`POST /api/notes/resolve`, the conventions and routines endpoints, `GET
-/api/notes/review` and `GET /api/notes/flags`. Feed `groundNote` the library
-without archived entries, the athlete's routine names and convention ids, and
-earlier performed set rows without this session's own. Carry confirmations
-across a re-parse by `identity` (R3). The prompt numbers the note's lines and
-asks for `ModelLine[]`: pieces as quoted text with roles, in order, never a
-number of the model's own; it is given the conventions and no routine. Open
-question 5 is built at its recommendation (the cheapest catalog model that
-passes R27). The eval: cases in `evals/` from `corpus/`, a scorer for R27's
-two numbers, run by the `eval-analyst` agent; it needs at least 20 of Shane's
-notes (question 6) before the PR merges, and two exist. Tests are the service
-and handler rows of `validation.md` for R1, R3, R4, R10, R12, R13, R14, R28,
-R29, R30, R34 and R36, against a fake model client that can return garbage,
-time out and be replayed. The `reviewer` agent before the PR; the
-`app-verifier` agent parses one note against the local stack after it.
+**M4 — Note screen (iOS).** Start at `docs/ios/MASTER.md`: this is W18, and the
+board has its own session protocol; add the W18 entry there first. Cut the lane
+once M3 has merged. The API is on `main`: `GET` and `PUT /api/notes` (a save
+carries `baseVersion`; the first save of a blank note carries `clientId` and
+`eventDate` and mints the workout; `409 stale-note-version` means keep the text
+on the device as a draft, R28; an answer refused `409 note-answer-in-flight` is
+repeated after re-reading the review), `POST /api/notes-parse` (answers `parsed`,
+`pending`, `failed` with a reason, or `discarded`; `402 anthropic-key-missing` with no key),
+`GET /api/notes-routines` for the chip's cached list. Build in
+`ios/Packages/ApexKit/Sources/ApexFeatures/Note/`, with the note's cache and
+queue types and the routine matcher in `ApexCore`: a plain text view in
+JetBrains Mono on the charcoal ground (mockup approved 2026-12-14), planned
+exercises as headers with a rendered "last / year best" line, autosave to GRDB
+on every pause in typing, the write queue carrying saves in version order,
+Finish in the top bar away from the keyboard, the first-open line (R32, through
+the onboarding board's lane), and the routine chip in the keyboard accessory
+bar with Undo (R39). Proofs are the `ApexCoreTests` and snapshot rows of
+`validation.md` for R2, R19 to R22, R28, R32 and R39; one simulator id per
+`xcodebuild` run. The note must not reach TestFlight before Shane's privacy
+text is live (question 2). The `reviewer` agent before the PR.
+
+**M3b — Parse eval**, whenever the corpus reaches 20 notes: cases in `evals/`
+from `corpus/`, a scorer for R27's two numbers (unflagged sets exactly right,
+swapped weight and reps), run by the `eval-analyst` agent on
+`NOTE_PARSE_MODEL`; if Haiku misses 98%, the next model up, and question 5 is
+answered by the result. Before that, one cheap check worth doing by hand:
+the `app-verifier` agent parses both corpus notes on the local stack with a
+real key and reads the rows back.

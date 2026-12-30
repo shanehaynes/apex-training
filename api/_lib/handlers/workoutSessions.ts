@@ -11,11 +11,15 @@ import {
 import { enforceRateLimit } from '../rateLimit.js';
 import { applyEditTimes, applyQuickComplete, applyQuickUncomplete, buildBootstrap, buildFinishSummary, checkSwapShape, loadResolvedOccurrence } from '../trackerSession.js';
 import { sendFailure } from '../services/result.js';
+import { clearNoteParse } from '../services/notes.js';
 import { sendWriteFailure } from '../pgError.js';
 import { upsertByShape } from '../upsertByShape.js';
+import {
+  deleteSessionRows, startSession, stampSessionFinished, writeSessionSave, SET_LOG_CONFLICT,
+  type ExerciseNoteEdit, type RemovedSetKey,
+} from '../services/sessions.js';
 import { endLiveActivities } from '../services/liveActivity.js';
-import { buildQuickCompleteLogs, isAddedExerciseId } from '../../../src/lib/tracking/plan.js';
-import { toJson } from '../../../src/lib/db/types.js';
+import { buildQuickCompleteLogs } from '../../../src/lib/tracking/plan.js';
 import type { CardioLogRow, SetLogRow, TablesInsert, TrackedSection, WorkoutSessionRow } from '../../../src/lib/db/types.js';
 import { MAX_ORDER_IDS, parseExerciseOrder, type ExerciseOrder } from '../../../src/lib/tracking/order.js';
 import type { AscentStyle } from '../../../src/types/workout.js';
@@ -25,18 +29,6 @@ import { sessionScoreFromRow } from '../../../src/lib/tracking/records.js';
 // body.action (predates the consolidated router; /api/workout-sessions/*
 // sub-paths would work through it now, but the action dispatch isn't worth
 // churning). Reads go through the anon client (SELECT-only RLS policies).
-
-interface RemovedSetKey {
-  section: TrackedSection;
-  exerciseId: string;
-  setNumber: number;
-}
-
-interface ExerciseNoteEdit {
-  section: TrackedSection;
-  exerciseId: string;
-  note: string;
-}
 
 const MAX_NOTE_LENGTH = 2000;
 
@@ -85,11 +77,6 @@ interface Body {
     reps?: number;
   };
 }
-
-// user_id leads every conflict target: a forged event_id from another user
-// can only ever upsert into the caller's own partition.
-const SET_LOG_CONFLICT = 'user_id,event_id,event_date,section,exercise_id,set_number';
-const CARDIO_CONFLICT = 'user_id,event_id,event_date,section,exercise_id';
 
 // Far above any real workout (a heavy session logs well under 100 sets),
 // low enough that one request can't insert an unbounded batch.
@@ -267,12 +254,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (!peek) {
-      const { error: insertErr } = await supabase
-        .from('workout_sessions')
-        .upsert(
-          { user_id: userId, event_id: eventId, event_date: eventDate, started_at: (startedAt ?? new Date()).toISOString() },
-          { onConflict: 'user_id,event_id,event_date', ignoreDuplicates: true },
-        );
+      const insertErr = await startSession(supabase, userId, eventId, eventDate, startedAt ?? new Date());
       if (insertErr) {
         console.error('[api/workout-sessions] start upsert failed:', insertErr.message);
         res.status(500).send('Failed to start session');
@@ -347,98 +329,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
     }
 
-    const now = new Date().toISOString();
-    // `code` rides along so sendWriteFailure can read the SQLSTATE class.
-    const ops: PromiseLike<{ error: { message: string; code?: string } | null }>[] = [];
-
-    // An exercise added mid-workout is only its rows, so removing it from
-    // the tracker names it here; a cardio one has one row, with no set number.
-    // A cardio or note write for it in the same batch is skipped, so the
-    // deletes below cannot race an upsert.
-    const removedAdded = new Map<string, RemovedSetKey>();
-    for (const key of body.removedSets ?? []) {
-      if (typeof key.exerciseId === 'string' && isAddedExerciseId(key.exerciseId)) {
-        removedAdded.set(`${key.section}|${key.exerciseId}`, key);
-      }
-    }
-    // By shape: rows may carry different optional columns (rpe, is_warmup…).
-    if (setLogs.length) {
-      ops.push(upsertByShape(
-        setLogs.map(r => ({ ...r, user_id: userId, updated_at: now })),
-        batch => supabase
-          .from('workout_set_logs')
-          .upsert(batch as TablesInsert<'workout_set_logs'>[], { onConflict: SET_LOG_CONFLICT }),
-      ));
-    }
-    const keptCardio = cardioLogs.filter(r => !removedAdded.has(`${r.section}|${r.exercise_id}`));
-    if (keptCardio.length) {
-      ops.push(upsertByShape(
-        keptCardio.map(r => ({ ...r, user_id: userId, updated_at: now })),
-        batch => supabase
-          .from('workout_cardio_logs')
-          .upsert(batch as TablesInsert<'workout_cardio_logs'>[], { onConflict: CARDIO_CONFLICT }),
-      ));
-    }
-    for (const n of notes) {
-      if (removedAdded.has(`${n.section}|${n.exerciseId}`)) continue;
-      const note = n.note.trim();
-      const key = { user_id: userId, event_id: eventId, event_date: eventDate, section: n.section, exercise_id: n.exerciseId };
-      ops.push(note
-        ? supabase
-          .from('workout_exercise_notes')
-          .upsert({ ...key, note, updated_at: now }, { onConflict: 'user_id,event_id,event_date,section,exercise_id' })
-        : supabase
-          .from('workout_exercise_notes')
-          .delete()
-          .eq('user_id', userId).eq('event_id', eventId)
-          .eq('event_date', eventDate)
-          .eq('section', n.section)
-          .eq('exercise_id', n.exerciseId));
-    }
-    // The session's own note (phase55): the row exists since bootstrap, so
-    // this is an update, never an insert — a save cannot start a session.
-    if (typeof sessionNote === 'string') {
-      ops.push(supabase
-        .from('workout_sessions')
-        .update({ note: sessionNote.trim() || null, updated_at: now })
-        .eq('user_id', userId).eq('event_id', eventId)
-        .eq('event_date', eventDate));
-    }
-    // This sitting's exercise order (phase60): an update like the note.
-    if (exerciseOrder !== undefined) {
-      ops.push(supabase
-        .from('workout_sessions')
-        .update({ exercise_order: exerciseOrder === null ? null : toJson(exerciseOrder), updated_at: now })
-        .eq('user_id', userId).eq('event_id', eventId)
-        .eq('event_date', eventDate));
-    }
-    for (const key of body.removedSets ?? []) {
-      ops.push(supabase
-        .from('workout_set_logs')
-        .delete()
-        .eq('user_id', userId).eq('event_id', eventId)
-        .eq('event_date', eventDate)
-        .eq('section', key.section)
-        .eq('exercise_id', key.exerciseId)
-        .eq('set_number', key.setNumber));
-    }
-    // Its note goes too: nothing rebuilds an added exercise without its rows.
-    for (const key of removedAdded.values()) {
-      for (const table of ['workout_cardio_logs', 'workout_exercise_notes'] as const) {
-        ops.push(supabase
-          .from(table)
-          .delete()
-          .eq('user_id', userId).eq('event_id', eventId)
-          .eq('event_date', eventDate)
-          .eq('section', key.section)
-          .eq('exercise_id', key.exerciseId));
-      }
-    }
-
-    const results = await Promise.all(ops);
-    const failed = results.find(r => r.error);
-    if (failed?.error) {
-      sendWriteFailure(res, '[api/workout-sessions] save', failed.error, 'Failed to save logs');
+    const failed = await writeSessionSave(supabase, userId, eventId, eventDate, {
+      setLogs,
+      cardioLogs,
+      removedSets: body.removedSets ?? [],
+      exerciseNotes: notes,
+      sessionNote: typeof sessionNote === 'string' ? sessionNote : undefined,
+      exerciseOrder,
+    });
+    if (failed) {
+      sendWriteFailure(res, '[api/workout-sessions] save', failed, 'Failed to save logs');
       return;
     }
 
@@ -496,16 +396,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const totalSeconds = Math.max(0, Math.round((finishedAt.getTime() - startedMs) / 1000));
 
-    const { error: updateErr } = await supabase
-      .from('workout_sessions')
-      .update({
-        finished_at: finishedAt.toISOString(),
-        total_duration_seconds: totalSeconds,
-        updated_at: finishedAt.toISOString(),
-        ...scoreColumns,
-      })
-      .eq('user_id', userId).eq('event_id', eventId)
-      .eq('event_date', eventDate);
+    const updateErr = await stampSessionFinished(supabase, userId, eventId, eventDate, finishedAt, totalSeconds, scoreColumns);
     if (updateErr) {
       sendWriteFailure(res, '[api/workout-sessions] finish update', updateErr, 'Failed to finish session');
       return;
@@ -735,17 +626,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   // ── cancel: forget the session entirely — no resume, no history ────────────
   if (body.action === 'cancel') {
-    const results = await Promise.all([
-      supabase.from('workout_set_logs').delete().eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate),
-      supabase.from('workout_cardio_logs').delete().eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate),
-      supabase.from('workout_exercise_notes').delete().eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate),
-      supabase.from('workout_sessions').delete().eq('user_id', userId).eq('event_id', eventId).eq('event_date', eventDate),
-    ]);
-    const failed = results.find(r => r.error);
-    if (failed?.error) {
-      sendWriteFailure(res, '[api/workout-sessions] cancel', failed.error, 'Failed to cancel session');
+    const failed = await deleteSessionRows(supabase, userId, eventId, eventDate);
+    if (failed) {
+      sendWriteFailure(res, '[api/workout-sessions] cancel', failed, 'Failed to cancel session');
       return;
     }
+    // The note's text is the athlete's record and stays; what was read from
+    // it described rows that are gone (docs/specs/note-logging, R30).
+    await clearNoteParse(supabase, userId, eventId, eventDate);
     // A cancelled session has nothing left to show on the Lock Screen.
     await endLiveActivities(supabase, userId, { eventId, eventDate });
 

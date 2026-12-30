@@ -45,7 +45,7 @@ export async function recordCoachRun(admin: Admin, row: CoachRunInsert): Promise
 // or an error message — nothing from the request or the response body.
 
 /** The surfaces outside chat that write rows; chat's own are ChatMode. */
-export type CoachRunSurface = 'summary' | 'weekly' | 'reflection' | 'recap';
+export type CoachRunSurface = 'summary' | 'weekly' | 'reflection' | 'recap' | 'note_parse';
 
 /** The usage object as the SDK reports it; every field may be missing. */
 export interface ModelUsage {
