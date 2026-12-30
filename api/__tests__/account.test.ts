@@ -736,6 +736,9 @@ describe('the export pages each table in a total order', () => {
   it('finds the keys at all (guards the parser itself)', () => {
     expect(keys.get('workout_events')).toEqual(['user_id', 'id']);
     expect(keys.get('workout_exercise_notes')).toEqual(['user_id', 'event_id', 'event_date', 'section', 'exercise_id']);
+    expect(keys.get('workout_notes')).toEqual(['user_id', 'event_id', 'event_date']);
+    expect(keys.get('note_conventions')).toEqual(['user_id', 'id']);
+    expect(keys.get('note_routines')).toEqual(['user_id', 'id']);
     expect(keys.get('coach_runs')).toEqual(['id']);
     expect(keys.get('phase32_quarantine')).toEqual(['id']);
   });
