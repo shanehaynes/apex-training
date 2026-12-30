@@ -21,10 +21,10 @@ hooks, `scripts/merge-policy.mjs`); `MISSION.md`, `TECHSTACK.md`, `ROADMAP.md`;
 (`ApexFeatures/Tracker/`, `ApexCore/Tracker/`, `src/lib/tracking/` except
 read-only imports); `api/chat.ts`; `src/styles/app.css`, `content.ts`,
 `tips/index.ts` (onboarding board).
-**Depends on:** Open questions 1–6 in `requirements.md`, each before the
-milestone it names. The privacy text (question 2) is Shane's PR and must be live
-before M4 reaches TestFlight.
-**Status:** not started. Spec only (this PR).
+**Depends on:** The privacy text (open question 2) is Shane's PR and must be
+live before M4 reaches TestFlight; the corpus (question 6) before M3 merges.
+The other open questions are built as the 2026-12-28 session-log entry says.
+**Status:** building (Shane, 2026-12-28). M1 in PR.
 
 ## Approach
 
@@ -48,10 +48,13 @@ before M4 reaches TestFlight.
   the API.
 
 **Data.** One new table, `workout_notes`, keyed `(user_id, event_id,
-event_date)`: `raw_text`, `text_version` (integer, bumped by every save), `parse` (jsonb: the validated positions, per-line
+event_date)`: `raw_text`, `text_version` (integer, bumped by every save), `parse_text_version`
+(the version the stored parse read), `parse_claimed_at` (when a pending parse was
+claimed, for R14's five minutes), `parse` (jsonb: the validated positions, per-line
 status, flags and their resolutions, per-line identity), `parse_status`
 (`none · pending · parsed · failed`), `parsed_at`, `parse_model`,
-`prompt_version`, timestamps. RLS as every table. It joins
+`prompt_version`, timestamps. RLS on with no policy and the service role the
+only door, as every table since phase49; so are the two tables below. It joins
 `USER_DATA_TABLES` in `account.ts`, so export and delete cover it. The same
 migration adds `note_parse` to the `coach_runs.mode` check.
 
@@ -85,6 +88,10 @@ weight and reps swapped; R27 measures that.
 **API** (`api/_lib/handlers/notes.ts`, behind the Hono router; no new root
 function):
 
+- `GET /api/notes` returns one session's note: `raw_text`, `text_version`, the
+  parse and whether the parse is of the current text (`parse_text_version`).
+  The tables have no owner policy (phase62), so this is the device's only read
+  of a note it does not have cached (R18, R19, R23, R28).
 - `PUT /api/notes` saves raw text for a session; mints the event when the note
   is blank-start, with a client id so a retry cannot create two (the
   `workoutDraft` service already does this for the builder).
@@ -99,8 +106,8 @@ function):
   writes its sets and the alias. With a stated meaning (R33) it first answers
   with a re-read of that one line (one model call, logged as R10 logs a parse)
   and writes nothing; the confirming call writes the sets and the convention.
-- `PUT` and `DELETE /api/notes/conventions` edit the athlete's list (R35); the
-  list is read through RLS.
+- `GET`, `PUT` and `DELETE /api/notes/conventions` read and edit the athlete's
+  list (R35).
 - `GET`, `PUT` and `DELETE /api/notes/routines` list, save, rename, edit and
   delete a routine (R38, R41, R42), refusing a name that is another routine's
   or, on save, a library entry's. The list carries each routine's `updated_at`
@@ -111,8 +118,8 @@ function):
   update is recorded in the parse's resolutions through `POST
   /api/notes/resolve`. "Fill" needs no endpoint: the device inserts the lines
   as the chip does and saves through `PUT /api/notes`; the next Finish parses.
-- `GET` of open flags for R17 is a PostgREST read of `workout_notes` through
-  RLS, as other client reads are.
+- `GET /api/notes/flags` returns the open flags for R17. The tables have no
+  owner policy (phase62), so no client reads them through PostgREST.
 
 **iOS** (W18 on the iOS board; lanes start at `docs/ios/MASTER.md`). The note is
 cached in GRDB and written through the write queue like every other write. The
@@ -137,13 +144,13 @@ the previous one has merged (`scripts/merge-babysit.sh --yes`).
 
 ### M1 — Schema
 Delivers: none (the table R1 and R28 stand on)
-- [ ] `phaseN_workout_notes.sql` creates `workout_notes`,
+- [x] `phaseN_workout_notes.sql` creates `workout_notes`,
       `note_conventions` and `note_routines` with RLS, adds
       `note_parse` to the `coach_runs.mode` check, and stamps the ledger; `N`
       from `scripts/next-phase.sh`, claimed when the PR opens.
-- [ ] All three tables are in `USER_DATA_TABLES` with their export keys; the account
+- [x] All three tables are in `USER_DATA_TABLES` with their export keys; the account
       export and delete tests cover them.
-- [ ] Generated types are regenerated and committed.
+- [x] Generated types are regenerated and committed.
 - [ ] Held: applied to production by hand before merge;
       `node scripts/prod-schema-check.mjs` exits 0 after.
 
@@ -338,6 +345,31 @@ This session's, where the requirements left room; each is Shane's to overturn:
   record; deleting the workout deletes it.
 
 ## Session log
+- 2026-12-28 · Shane: build it on iOS so he can use it; questions 12 to 14
+  "will get answered in the field". He ruled on those three only. This session
+  extends the same reading to the rest so the build can start, and each is
+  still his to overturn: 5, 9, 12, 13 and 14 at their recommended answers; 3
+  and 4 (Articles VI and VII) and 7 (the "will not" list) built as the
+  requirements already say, raised here and in M1's PR, not settled; 8 as R11
+  stands. 10 and 11 have no recommendation: 10 waits (exercise-merge M1 has
+  merged since), and for 11 M2 builds the first option, a two-number line
+  whose reading is far from the exercise's last sets is flagged. Not extended:
+  2 (privacy) is legal text and stays Shane's PR before a build that can send
+  a note reaches TestFlight, and 6 (the corpus) is needed before M3 merges.
+  His direct request stands in for question 1; `ROADMAP.md` is not edited.
+  M1 written as `phase62_workout_notes.sql`. The three tables take phase54's
+  posture (RLS on, no policies, service role only), not the owner-read policy
+  this plan first named: every table since phase49 is built that way, so the
+  note, the open flags (R17) and the conventions list (R35) are read through
+  `/api/notes` in M3 instead of PostgREST. `raw_text` is capped at 20,000
+  characters and `example_line` at 2,000, ceilings the requirements do not
+  name. The `reviewer` agent's findings added `GET /api/notes`,
+  `parse_text_version` and `parse_claimed_at`. Left to M3: two concurrent
+  saves of one routine name (no database backstop, by design), and whether a
+  parse snapshots a convention's sentence or only its id (R34). Not verified:
+  the migration against production; the Swift package build with the new
+  generated types beyond the gate's guards.
+
 - 2026-12-26 · Shane: a saved, nameable group of lines ("Hip Warmup") that a
   later note can call up; then, that it should fill while he types, on a tap.
   R37 to R43, a third table `note_routines` in M1, and open questions 12
@@ -406,24 +438,26 @@ This session's, where the requirements left room; each is Shane's to overturn:
 ## Learned
 
 ## Next brief
-**M1 — Schema, once open questions 1 and 2 are answered.** Cut
-`db/note-logging-m1` with `scripts/git-new.sh`. Write
-`supabase/migrations/phaseN_workout_notes.sql` (`N` from
-`scripts/next-phase.sh`): table `workout_notes` keyed `(user_id, event_id,
-event_date)` with `raw_text text not null`, `text_version integer not null default 1`, `parse jsonb`, `parse_status text
-not null default 'none'` checked against `none, pending, parsed, failed`,
-`parsed_at`, `parse_model`, `prompt_version`, `created_at`, `updated_at`; and
-table `note_conventions` keyed `(user_id, id)` with `body text not null` checked
-at 200 characters, `example_line text`, `created_at`, `updated_at`; and table
-`note_routines` keyed `(user_id, id)` with `name text not null` checked at 3 to
-60 characters, `body text not null` checked at 1,000 characters, `created_at`,
-`updated_at`; RLS
-select and write for the owner, matching `workout_exercise_notes` (phase54) as
-the model to copy; add `note_parse` to `coach_runs_mode_check` the way phase57
-set it; last statement stamps `migration_ledger`
-(`prod-schema-check.mjs --stamp <file>` prints it). Add all three tables to
-`USER_DATA_TABLES` and `EXPORT_ORDER` in `api/_lib/handlers/account.ts` and
-extend `api/__tests__/account.test.ts`. Run `npm run db:reset-local && npm run
-db:types` and commit the types. The PR is held: Shane applies the migration to
-production, `prod-schema-check.mjs` exits 0, then `shipit`. Check M1's boxes;
-M1 delivers no requirement on its own, so `validation.md` does not change.
+**M2 — Grounding library.** Cut `feat/note-logging-m2` with
+`scripts/git-new.sh`; it does not need M1 merged, since it touches no table.
+Build `src/lib/notes/` as pure TypeScript with no I/O and no model: a function
+from (note text, the model's positions, the athlete's library with aliases,
+their routine names, their conventions' effects, and each resolved exercise's
+last sets and bests) to session writes, flags and per-line identity. It owns
+R5 to R9, R11, R36 and R37: read every digit from the note's own characters at
+the position claimed, and reject a position that is out of bounds or overlaps
+another; expand `3x12`, `185x5, 5, 5`, `for 3` and two set counts; resolve
+names by R7's three steps, a variant never resolving to its parent; partition
+every character of the note into set, exercise note, session note or heading
+(R8); flag by R11's rules, every would-be record included; mark "How many
+sets?" with R36's exemptions; decide headings from text, library and routine
+names alone (R37); infer supersets from blank-line groups (R31's rule). For
+open question 11, flag a two-number line whose reading is far from that
+exercise's last sets, and state the threshold in `requirements.md`. Tests are
+the milestone: the property test (every number in the output is a substring of
+the note at the position claimed, for any note and any positions), a tripping
+and a non-tripping case for each flag rule, the heading cases M2's box lists,
+line identity under edits, and both corpus notes run with hand-written
+positions to the readings Shane labelled. Check M2's boxes and mark its eight
+rows in `validation.md` proven with the test names. The `reviewer` agent
+before the PR; no eval and no migration in this milestone.
